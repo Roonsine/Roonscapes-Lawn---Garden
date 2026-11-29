@@ -174,7 +174,8 @@ def extract_receipt_image(uploaded_file):
         pytesseract.pytesseract.tesseract_cmd = tesseract_cmd
 
     try:
-        recognized_text = pytesseract.image_to_string(image)
+        # --psm 6 keeps item names and right-aligned prices on the same line.
+        recognized_text = pytesseract.image_to_string(image, config="--psm 6")
     except pytesseract.TesseractNotFoundError as exc:
         raise OCRUnavailable(
             "Tesseract OCR is not installed or configured on this PC. Install it or set TESSERACT_CMD."
