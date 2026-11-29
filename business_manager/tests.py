@@ -174,6 +174,87 @@ class AdminDashboardTests(TestCase):
         extract_receipt_image.assert_called_once()
 
 
+class InvoicePaymentTransactionAdminTests(TestCase):
+    def setUp(self):
+        user_model = get_user_model()
+        self.user = user_model.objects.create_superuser(
+            username="admin",
+            email="admin@example.com",
+            password="test-password",
+        )
+        self.client.force_login(self.user)
+        customer = Customer.objects.create(name="Paid Client", email="paid@example.com")
+        self.invoice = Invoice.objects.create(
+            customer=customer,
+            due_date=timezone.localdate(),
+            final_amount="250.00",
+            status="paid",
+        )
+        self.payment = self.invoice.income_transaction
+        self.manual = Transaction.objects.create(
+            transaction_type="expense",
+            category="Fuel",
+            amount="40.00",
+        )
+
+    def test_invoice_payment_fields_are_read_only(self):
+        url = reverse("admin:business_manager_transaction_change", args=[self.payment.pk])
+
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, 'name="amount"')
+        self.assertNotContains(
+            response, reverse("admin:business_manager_transaction_delete", args=[self.payment.pk])
+        )
+
+        self.client.post(url, {"amount": "1.00", "transaction_type": "expense"})
+        self.payment.refresh_from_db()
+        self.assertEqual(self.payment.amount, Decimal("250.00"))
+        self.assertEqual(self.payment.transaction_type, "income")
+
+    def test_invoice_payment_cannot_be_deleted(self):
+        url = reverse("admin:business_manager_transaction_delete", args=[self.payment.pk])
+
+        response = self.client.post(url, {"post": "yes"})
+
+        self.assertEqual(response.status_code, 403)
+        self.assertTrue(Transaction.objects.filter(pk=self.payment.pk).exists())
+
+    def test_bulk_delete_blocks_invoice_payments(self):
+        response = self.client.post(
+            reverse("admin:business_manager_transaction_changelist"),
+            {
+                "action": "delete_selected",
+                "_selected_action": [self.payment.pk, self.manual.pk],
+                "post": "yes",
+            },
+        )
+
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(Transaction.objects.count(), 2)
+
+    def test_manual_transactions_stay_editable_and_deletable(self):
+        change_url = reverse("admin:business_manager_transaction_change", args=[self.manual.pk])
+        response = self.client.get(change_url)
+        self.assertContains(response, 'name="amount"')
+
+        response = self.client.post(
+            reverse("admin:business_manager_transaction_delete", args=[self.manual.pk]),
+            {"post": "yes"},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(Transaction.objects.filter(pk=self.manual.pk).exists())
+
+    def test_deleting_invoice_still_removes_its_payment(self):
+        response = self.client.post(
+            reverse("admin:business_manager_invoice_delete", args=[self.invoice.pk]),
+            {"post": "yes"},
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(Transaction.objects.filter(pk=self.payment.pk).exists())
+
+
 class ReceiptTextParserTests(SimpleTestCase):
     def test_receipt_url_uses_the_admin_only_file_route(self):
         transaction = Transaction(receipt="receipts/2026/11/receipt.png")

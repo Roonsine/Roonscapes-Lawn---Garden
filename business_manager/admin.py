@@ -117,6 +117,28 @@ class TransactionAdmin(ModelAdmin):
     class Media:
         js = ('business_manager/receipt_ocr.js',)
 
+    invoice_managed_fields = (
+        'transaction_type', 'date', 'merchant', 'category', 'description',
+        'subtotal', 'tax_amount', 'amount',
+    )
+
+    def get_readonly_fields(self, request, obj=None):
+        readonly_fields = tuple(super().get_readonly_fields(request, obj))
+        if obj and obj.source_invoice_id:
+            return readonly_fields + self.invoice_managed_fields
+        return readonly_fields
+
+    def get_deleted_objects(self, objs, request):
+        deleted_objects, model_count, perms_needed, protected = super().get_deleted_objects(objs, request)
+        if any(obj.source_invoice_id for obj in objs):
+            perms_needed.add('invoice payments (change the invoice instead)')
+        return deleted_objects, model_count, perms_needed, protected
+
+    def render_change_form(self, request, context, add=False, change=False, form_url='', obj=None):
+        if obj and obj.source_invoice_id:
+            context['show_delete'] = False
+        return super().render_change_form(request, context, add, change, form_url, obj)
+
     def get_urls(self):
         custom_urls = [
             path(
