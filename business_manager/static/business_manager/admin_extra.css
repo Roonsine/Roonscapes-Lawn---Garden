@@ -18,6 +18,7 @@
 .text-emerald-300 { color: #6ee7b7; }
 .text-emerald-700 { color: #047857; }
 .hover\:text-emerald-200:hover { color: #a7f3d0; }
+.dark .dark\:text-white { color: #fff; }
 .dark .dark\:text-gray-300 { color: #d1d5db; }
 .dark .dark\:text-gray-400 { color: #9ca3af; }
 .dark .dark\:text-emerald-400 { color: #34d399; }
