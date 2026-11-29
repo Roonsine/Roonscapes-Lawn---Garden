@@ -90,7 +90,8 @@ class AdminDashboardTests(TestCase):
 
         self.assertContains(response, 'id="read-receipt-button"', count=1)
         self.assertContains(response, 'id="receipt-ocr-status"', count=1)
-        self.assertContains(response, "business_manager/admin_extra.css")
+        self.assertContains(response, "business_manager/admin_extra.css?v=")
+        self.assertContains(response, "business_manager/receipt_ocr.js?v=")
 
     @patch("business_manager.admin.extract_receipt_image")
     def test_receipt_ocr_admin_endpoint_returns_suggestions(self, extract_receipt_image):
