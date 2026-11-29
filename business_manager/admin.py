@@ -183,6 +183,8 @@ class TransactionAdmin(ModelAdmin):
 
     @admin.display(description='Read receipt')
     def read_receipt_button(self, obj):
+        if obj and obj.source_invoice_id:
+            return 'Invoice payment amounts come from the invoice.'
         url = reverse('admin:business_manager_transaction_receipt_ocr')
         return format_html(
             '<button type="button" id="read-receipt-button" data-ocr-url="{}" '

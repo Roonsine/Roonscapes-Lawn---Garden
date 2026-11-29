@@ -85,6 +85,13 @@ class AdminDashboardTests(TestCase):
         invoice.save(update_fields=["status"])
         self.assertFalse(Transaction.objects.filter(source_invoice=invoice).exists())
 
+    def test_transaction_add_page_has_one_read_receipt_button(self):
+        response = self.client.get(reverse("admin:business_manager_transaction_add"))
+
+        self.assertContains(response, 'id="read-receipt-button"', count=1)
+        self.assertContains(response, 'id="receipt-ocr-status"', count=1)
+        self.assertContains(response, "business_manager/admin_extra.css")
+
     @patch("business_manager.admin.extract_receipt_image")
     def test_receipt_ocr_admin_endpoint_returns_suggestions(self, extract_receipt_image):
         add_response = self.client.get(reverse("admin:business_manager_transaction_add"))
@@ -212,6 +219,14 @@ class InvoicePaymentTransactionAdminTests(TestCase):
         self.assertEqual(self.payment.amount, Decimal("250.00"))
         self.assertEqual(self.payment.transaction_type, "income")
 
+    def test_invoice_payment_has_no_read_receipt_button(self):
+        response = self.client.get(
+            reverse("admin:business_manager_transaction_change", args=[self.payment.pk])
+        )
+
+        self.assertNotContains(response, 'id="read-receipt-button"')
+        self.assertContains(response, "Invoice payment amounts come from the invoice.")
+
     def test_invoice_payment_cannot_be_deleted(self):
         url = reverse("admin:business_manager_transaction_delete", args=[self.payment.pk])
 
@@ -309,3 +324,4 @@ class ReceiptTextParserTests(SimpleTestCase):
         self.assertEqual(result["tax_amount"], "1.69")
         self.assertEqual(result["amount"], "14.68")
         image_to_string.assert_called_once()
+        self.assertEqual(image_to_string.call_args.kwargs["config"], "--psm 4")

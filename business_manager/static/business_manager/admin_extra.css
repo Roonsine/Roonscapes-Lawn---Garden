@@ -1,0 +1,33 @@
+/* Tailwind utilities used by custom admin templates that Unfold's prebuilt CSS does not include. */
+.bg-slate-800 { background-color: #1e293b; }
+.bg-slate-900 { background-color: #0f172a; }
+.hover\:bg-slate-700:hover { background-color: #334155; }
+.bg-emerald-700 { background-color: #047857; }
+.hover\:bg-emerald-800:hover { background-color: #065f46; }
+.border-slate-700 { border-color: #334155; }
+.border-gray-200 { border-color: #e5e7eb; }
+.dark .dark\:border-gray-700 { border-color: #374151; }
+.border-l-4 { border-left-width: 4px; border-left-style: solid; }
+.border-l-emerald-500 { border-left-color: #10b981; }
+.divide-y > :not(:last-child) { border-bottom-width: 1px; border-bottom-style: solid; }
+.divide-slate-700 > :not(:last-child) { border-color: #334155; }
+.text-slate-100 { color: #f1f5f9; }
+.text-slate-300 { color: #cbd5e1; }
+.text-gray-600 { color: #4b5563; }
+.text-gray-900 { color: #111827; }
+.text-emerald-300 { color: #6ee7b7; }
+.text-emerald-700 { color: #047857; }
+.hover\:text-emerald-200:hover { color: #a7f3d0; }
+.dark .dark\:text-white { color: #fff; }
+.dark .dark\:text-gray-300 { color: #d1d5db; }
+.dark .dark\:text-gray-400 { color: #9ca3af; }
+.dark .dark\:text-emerald-400 { color: #34d399; }
+.font-extrabold { font-weight: 800; }
+.font-black { font-weight: 900; }
+.tracking-wide { letter-spacing: 0.025em; }
+.tracking-wider { letter-spacing: 0.05em; }
+.tracking-widest { letter-spacing: 0.1em; }
+@media (min-width: 640px) {
+    .sm\:justify-between { justify-content: space-between; }
+    .sm\:w-auto { width: auto; }
+}
