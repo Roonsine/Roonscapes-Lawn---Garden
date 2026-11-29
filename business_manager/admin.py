@@ -96,21 +96,20 @@ class InvoiceAdmin(ModelAdmin):
 
 
 class TransactionAdmin(ModelAdmin):
-    change_form_template = 'admin/business_manager/transaction/change_form.html'
     list_display = ('date', 'transaction_type', 'merchant', 'category', 'description', 'amount', 'tax_amount', 'receipt_link')
     list_filter = ('transaction_type', 'category', 'date')
     search_fields = ('merchant', 'category', 'description')
     ordering = ('-date', '-created_at')
     date_hierarchy = 'date'
-    readonly_fields = ('source_invoice', 'created_at', 'receipt_preview')
+    readonly_fields = ('source_invoice', 'created_at', 'read_receipt_button', 'receipt_preview')
     fieldsets = [
         ('Transaction details', {
             'fields': ('transaction_type', 'date', 'merchant', 'category', 'description'),
         }),
         ('Amounts', {'fields': ('subtotal', 'tax_amount', 'amount')}),
         ('Receipt', {
-            'fields': ('receipt', 'receipt_preview'),
-            'description': 'Upload a clear receipt photo, then use Read receipt to fill suggested values. Review them before saving.',
+            'fields': ('receipt', 'read_receipt_button', 'receipt_preview'),
+            'description': 'Choose a receipt photo, then press Read receipt. Review the suggested values before saving.',
         }),
         ('Invoice link', {'fields': ('source_invoice', 'created_at')}),
     ]
@@ -159,6 +158,19 @@ class TransactionAdmin(ModelAdmin):
             return JsonResponse({'error': str(exc)}, status=422)
 
         return JsonResponse({'fields': suggested_fields})
+
+    @admin.display(description='Read receipt')
+    def read_receipt_button(self, obj):
+        url = reverse('admin:business_manager_transaction_receipt_ocr')
+        return format_html(
+            '<button type="button" id="read-receipt-button" data-ocr-url="{}" '
+            'class="bg-emerald-700 hover:bg-emerald-800 text-white font-semibold py-3 px-4 rounded w-full sm:w-auto">'
+            'Read receipt</button>'
+            '<p id="receipt-ocr-status" class="mt-2 text-sm text-gray-600 dark:text-gray-300" aria-live="polite">'
+            'The photo stays on this PC. Review every suggested value before saving.'
+            '</p>',
+            url,
+        )
 
     @admin.display(description='Receipt')
     def receipt_link(self, obj):
