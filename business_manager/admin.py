@@ -1,5 +1,6 @@
 import mimetypes
 import datetime
+from django import forms
 from django.contrib import admin
 from django.contrib import messages
 from django.http import FileResponse, HttpResponseNotAllowed, HttpResponseNotFound, JsonResponse
@@ -14,6 +15,7 @@ from django.utils import timezone
 # Import your database tables directly from models.py
 from .models import Customer, Quote, Invoice, Transaction
 from .receipt_ocr import OCRUnavailable, ReceiptOCRError, extract_receipt_image
+from .static_versions import versioned_static
 
 # ========================================================
 # 1. MODEL DASHBOARDS & AUTOMATION UTILITIES
@@ -114,8 +116,9 @@ class TransactionAdmin(ModelAdmin):
         ('Invoice link', {'fields': ('source_invoice', 'created_at')}),
     ]
 
-    class Media:
-        js = ('business_manager/receipt_ocr.js',)
+    @property
+    def media(self):
+        return super().media + forms.Media(js=[versioned_static('business_manager/receipt_ocr.js')])
 
     invoice_managed_fields = (
         'transaction_type', 'date', 'merchant', 'category', 'description',
