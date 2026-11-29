@@ -219,6 +219,14 @@ class InvoicePaymentTransactionAdminTests(TestCase):
         self.assertEqual(self.payment.amount, Decimal("250.00"))
         self.assertEqual(self.payment.transaction_type, "income")
 
+    def test_invoice_payment_has_no_read_receipt_button(self):
+        response = self.client.get(
+            reverse("admin:business_manager_transaction_change", args=[self.payment.pk])
+        )
+
+        self.assertNotContains(response, 'id="read-receipt-button"')
+        self.assertContains(response, "Invoice payment amounts come from the invoice.")
+
     def test_invoice_payment_cannot_be_deleted(self):
         url = reverse("admin:business_manager_transaction_delete", args=[self.payment.pk])
 
