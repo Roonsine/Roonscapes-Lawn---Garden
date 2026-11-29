@@ -316,4 +316,4 @@ class ReceiptTextParserTests(SimpleTestCase):
         self.assertEqual(result["tax_amount"], "1.69")
         self.assertEqual(result["amount"], "14.68")
         image_to_string.assert_called_once()
-        self.assertEqual(image_to_string.call_args.kwargs["config"], "--psm 6")
+        self.assertEqual(image_to_string.call_args.kwargs["config"], "--psm 4")
