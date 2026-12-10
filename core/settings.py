@@ -35,7 +35,7 @@ SECRET_KEY = env('SECRET_KEY')
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = env('DEBUG')
 
-ALLOWED_HOSTS = ['192.168.50.189', 'localhost', '127.0.0.1','100.98.69.78']
+ALLOWED_HOSTS = env.list('ALLOWED_HOSTS', default=['192.168.50.189', 'localhost', '127.0.0.1', '100.98.69.78'])
 
 
 # Application definition
@@ -163,6 +163,7 @@ DEFAULT_FROM_EMAIL = 'Roonscapes Lawn & Garden <{EMAIL_HOST_USER}>'
 # https://docs.djangoproject.com/en/5.2/howto/static-files/
 
 STATIC_URL = 'static/'
+STATIC_ROOT = BASE_DIR / 'static_root'
 STATICFILES_DIRS = [
     os.path.join(BASE_DIR, 'static')
 ]
