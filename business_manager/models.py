@@ -35,11 +35,41 @@ class Customer(models.Model):
     name = models.CharField(max_length=150)
     email = models.EmailField(unique=True)
     phone = models.CharField(max_length=20, blank=True, null=True)
-    address = models.TextField(blank=True, null=True)
+    billing_address = models.TextField(
+        blank=True,
+        default='',
+        verbose_name='Billing address',
+        help_text='Where the bill goes.',
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):
         return self.name
+
+
+class Property(models.Model):
+    """One place where work happens. A customer can have more than one."""
+
+    customer = models.ForeignKey(Customer, on_delete=models.CASCADE, related_name='properties')
+    label = models.CharField(
+        max_length=100,
+        default='Main property',
+        help_text='A short name for this place, for example Home or King St rental.',
+    )
+    service_address = models.TextField(verbose_name='Service address')
+    estimated_square_footage = models.PositiveIntegerField(
+        default=0,
+        verbose_name='Estimated square footage',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ('customer__name', 'label')
+        verbose_name = 'property'
+        verbose_name_plural = 'properties'
+
+    def __str__(self):
+        return f"{self.customer.name} — {self.label}"
 
 
 class Quote(models.Model):
@@ -48,13 +78,57 @@ class Quote(models.Model):
         ('converted', 'Converted to Invoice'),
         ('expired', 'Expired / Rejected'),
     ]
+    TIME_WINDOW_CHOICES = [
+        ('morning', 'Morning (8 am - 12 pm)'),
+        ('afternoon', 'Afternoon (12 pm - 4 pm)'),
+        ('evening', 'Evening (4 pm - 8 pm)'),
+        ('anytime', 'Any time that day'),
+    ]
     customer = models.ForeignKey(Customer, on_delete=models.CASCADE, related_name='quotes')
+    property = models.ForeignKey(
+        Property,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='quotes',
+        verbose_name='Property',
+        help_text='Where the work happens.',
+    )
     service_type = models.CharField(max_length=100)
     estimated_square_footage = models.PositiveIntegerField(default=0)
     notes = models.TextField(blank=True, null=True)
     estimated_total = models.DecimalField(max_digits=10, decimal_places=2)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
+    requested_date = models.DateField(
+        null=True,
+        blank=True,
+        verbose_name='Requested date',
+        help_text='The day the customer asked for.',
+    )
+    requested_time_window = models.CharField(
+        max_length=20,
+        choices=TIME_WINDOW_CHOICES,
+        default='anytime',
+        verbose_name='Requested time',
+    )
+    scheduled_start = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name='Scheduled start',
+        help_text='When you will start the work.',
+    )
+    scheduled_end = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name='Scheduled end',
+        help_text='When you expect to finish.',
+    )
     created_at = models.DateTimeField(auto_now_add=True)
+
+    def clean(self):
+        super().clean()
+        if self.scheduled_start and self.scheduled_end and self.scheduled_end <= self.scheduled_start:
+            raise ValidationError({'scheduled_end': 'The end time must be after the start time.'})
 
     def __str__(self):
         return f"Quote #{self.id} - {self.customer.name} ({self.service_type})"
@@ -74,6 +148,18 @@ class Invoice(models.Model):
     due_date = models.DateField()
     final_amount = models.DecimalField(max_digits=10, decimal_places=2)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='unpaid')
+    billing_address = models.TextField(
+        blank=True,
+        null=True,
+        verbose_name='Billing address',
+        help_text='Filled from the customer when left empty.',
+    )
+    service_address = models.TextField(
+        blank=True,
+        null=True,
+        verbose_name='Service address',
+        help_text='Filled from the customer when left empty.',
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     # Tracking fields for pdf management
@@ -112,11 +198,100 @@ class Invoice(models.Model):
                 
             if not self.due_date:
                 self.due_date = datetime.date.today() + datetime.timedelta(days=14)
+
+            # Copy the addresses onto this bill the first time it is saved.
+            if self.customer_id:
+                customer = self.customer
+                if not self.billing_address:
+                    self.billing_address = customer.billing_address
+                if not self.service_address:
+                    self.service_address = self.default_service_address(customer)
                 
             super().save(*args, **kwargs)
 
+    def default_service_address(self, customer):
+        """Return the service address of the property this bill was quoted for."""
+        quote = self.originating_quote if self.originating_quote_id else None
+        if quote is not None and quote.property_id:
+            return quote.property.service_address
+        first_property = customer.properties.first()
+        if first_property is not None:
+            return first_property.service_address
+        return customer.billing_address
+
     def __str__(self):
         return f"{self.invoice_number} - {self.customer.name} (${self.final_amount})"
+
+    def build_line_items(self):
+        """Return the priced line items and subtotal used in the invoice PDF."""
+        quote = self.originating_quote
+        if quote is None:
+            return (
+                [{
+                    'description': 'Custom Groundskeeping Assignment / General Services',
+                    'metric': 'Flat Rate',
+                    'total': self.final_amount,
+                }],
+                self.final_amount,
+            )
+
+        line_items = []
+        subtotal = Decimal('0.00')
+        sq_ft = quote.estimated_square_footage
+
+        if "Basic Cut" in quote.service_type:
+            if sq_ft <= 5000:
+                cut_price = Decimal('35.00')
+            else:
+                intervals = math.ceil((sq_ft - 5000) / 1000)
+                cut_price = Decimal('35.00') + (Decimal(str(intervals)) * Decimal('5.00'))
+
+            line_items.append({
+                'description': 'Lawn Maintenance: Basic Cut (Mow & Blow)',
+                'metric': f'{sq_ft:,} Sq Ft',
+                'total': cut_price,
+            })
+            subtotal += cut_price
+
+            if "Edging" in quote.service_type:
+                edge_price = Decimal('10.00')
+                if sq_ft > 5000:
+                    intervals = math.ceil((sq_ft - 5000) / 1000)
+                    edge_price += (Decimal(str(intervals)) * Decimal('5.00'))
+
+                line_items.append({
+                    'description': 'Lawn Maintenance Add-on: Professional Edging',
+                    'metric': f'{sq_ft:,} Sq Ft',
+                    'total': edge_price,
+                })
+                subtotal += edge_price
+
+        elif "Weeding" in quote.service_type:
+            hours = 1
+            if "(" in quote.service_type and "Hours)" in quote.service_type:
+                try:
+                    first_split = quote.service_type.split('(')[1]
+                    hours = int(first_split.split(' ')[0])
+                except (ValueError, IndexError):
+                    hours = 1
+
+            weeding_price = Decimal(str(hours)) * Decimal('40.00')
+            line_items.append({
+                'description': 'Property Garden Maintenance: Routine Weeding',
+                'metric': f'{hours} Hours billed @ $40/hr',
+                'total': weeding_price,
+            })
+            subtotal += weeding_price
+
+        else:
+            line_items.append({
+                'description': quote.service_type or 'Groundskeeping Service',
+                'metric': f'{sq_ft:,} Sq Ft' if sq_ft else 'Flat Rate',
+                'total': self.final_amount,
+            })
+            subtotal = self.final_amount
+
+        return line_items, subtotal
 
     def send_billing_email(self):
         """Compiles an itemized spreadsheet-styled PDF and emails it directly to the customer."""
@@ -133,64 +308,7 @@ class Invoice(models.Model):
             f"Roonscapes Lawn & Garden Team"
         )
         
-        line_items = []
-        subtotal = Decimal('0.00')
-        
-        if self.originating_quote:
-            quote = self.originating_quote
-            sq_ft = quote.estimated_square_footage
-            
-            if "Basic Cut" in quote.service_type:
-                if sq_ft <= 5000:
-                    cut_price = Decimal('35.00')
-                else:
-                    intervals = math.ceil((sq_ft - 5000) / 1000)
-                    cut_price = Decimal('35.00') + (Decimal(str(intervals)) * Decimal('5.00'))
-                
-                line_items.append({
-                    'description': 'Lawn Maintenance: Basic Cut (Mow & Blow)',
-                    'metric': f'{sq_ft:,} Sq Ft',
-                    'total': cut_price
-                })
-                subtotal += cut_price
-
-                if "Edging" in quote.service_type:
-                    edge_price = Decimal('10.00')
-                    if sq_ft > 5000:
-                        intervals = math.ceil((sq_ft - 5000) / 1000)
-                        edge_price += (Decimal(str(intervals)) * Decimal('5.00'))
-                    
-                    line_items.append({
-                        'description': 'Lawn Maintenance Add-on: Professional Edging',
-                        'metric': f'{sq_ft:,} Sq Ft',
-                        'total': edge_price
-                    })
-                    subtotal += edge_price
-                    
-            elif "Weeding" in quote.service_type:
-                hours = 1
-                if "(" in quote.service_type and "Hours)" in quote.service_type:
-                    try:
-                        # Fixed the string extraction splitting crash logic safely here
-                        first_split = quote.service_type.split('(')[1]
-                        hours = int(first_split.split(' ')[0])
-                    except (ValueError, IndexError):
-                        hours = 1
-                
-                weeding_price = Decimal(str(hours)) * Decimal('40.00')
-                line_items.append({
-                    'description': 'Property Garden Maintenance: Routine Weeding',
-                    'metric': f'{hours} Hours billed @ $40/hr',
-                    'total': weeding_price
-                })
-                subtotal += weeding_price
-        else:
-            line_items.append({
-                'description': 'Custom Groundskeeping Assignment / General Services',
-                'metric': 'Flat Rate',
-                'total': self.final_amount
-            })
-            subtotal = self.final_amount
+        line_items, subtotal = self.build_line_items()
 
         context_data = {
             'invoice': self,

@@ -1,38 +1,161 @@
 import mimetypes
 import datetime
+from django import forms
 from django.contrib import admin
 from django.contrib import messages
 from django.http import FileResponse, HttpResponseNotAllowed, HttpResponseNotFound, JsonResponse
 from django.db.models import Sum
-from django.shortcuts import get_object_or_404
+from django.shortcuts import get_object_or_404, render
 from django.urls import path
-from unfold.admin import ModelAdmin
+from unfold.admin import ModelAdmin, TabularInline
 from django.urls import reverse
 from django.utils.html import format_html
 from django.utils import timezone
 
 # Import your database tables directly from models.py
-from .models import Customer, Quote, Invoice, Transaction
+from .models import Customer, Property, Quote, Invoice, Transaction
 from .receipt_ocr import OCRUnavailable, ReceiptOCRError, extract_receipt_image
 
 # ========================================================
 # 1. MODEL DASHBOARDS & AUTOMATION UTILITIES
 # ========================================================
 
+class CustomerChoiceField(forms.ModelChoiceField):
+    """Show the customer name plus the first address line in the dropdown."""
+
+    def label_from_instance(self, obj):
+        address = obj.billing_address
+        if address:
+            first_line = address.strip().splitlines()[0].strip()
+            if first_line:
+                return f"{obj.name} — {first_line}"
+        return obj.name
+
+
+class CustomerAddressMixin:
+    """Show the addresses that belong to the quote or invoice on its form."""
+
+    @admin.display(description='Addresses on file')
+    def customer_address(self, obj):
+        if not (obj and obj.customer_id):
+            return '—'
+        rows = []
+        selected_property = getattr(obj, 'property', None)
+        if selected_property is not None:
+            rows.append(f'{selected_property.label}: {selected_property.service_address}')
+        if obj.customer.billing_address:
+            rows.append(f'Billing: {obj.customer.billing_address}')
+        if not rows:
+            return '↳ No address on file yet. Add a property to the customer.'
+        return format_html(
+            '<div style="white-space: pre-line;">{}</div>',
+            '\n'.join(rows),
+        )
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        if db_field.name == 'customer':
+            kwargs['form_class'] = CustomerChoiceField
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
+
+class PropertyInline(TabularInline):
+    model = Property
+    extra = 1
+    fields = ('label', 'service_address', 'estimated_square_footage')
+
+
 class CustomerAdmin(ModelAdmin):
-    list_display = ('name', 'email', 'phone', 'created_at')
-    search_fields = ('name', 'email', 'phone', 'address')
+    list_display = ('name', 'email', 'phone', 'billing_address', 'property_count', 'created_at')
+    search_fields = ('name', 'email', 'phone', 'billing_address', 'properties__service_address')
+    list_per_page = 25
+    inlines = [PropertyInline]
+
+    @admin.display(description='Properties')
+    def property_count(self, obj):
+        return obj.properties.count()
+
+
+class PropertyAdmin(ModelAdmin):
+    list_display = ('label', 'customer', 'service_address', 'estimated_square_footage', 'created_at')
+    list_filter = ('customer',)
+    search_fields = ('label', 'service_address', 'customer__name', 'customer__email')
     list_per_page = 25
 
 
-class QuoteAdmin(ModelAdmin):
-    list_display = ('id', 'customer', 'service_type', 'estimated_square_footage', 'estimated_total', 'status', 'created_at')
-    list_filter = ('status', 'service_type', 'created_at')
-    search_fields = ('customer__name', 'customer__email', 'service_type')
+class QuoteAdmin(CustomerAddressMixin, ModelAdmin):
+    list_display = ('id', 'customer', 'property', 'service_type', 'estimated_square_footage', 'estimated_total', 'status', 'requested_date', 'requested_time_window', 'scheduled_start', 'created_at')
+    list_filter = ('status', 'service_type', 'property', 'requested_date', 'requested_time_window', 'scheduled_start', 'created_at')
+    search_fields = ('customer__name', 'customer__email', 'customer__billing_address', 'property__label', 'property__service_address', 'service_type')
     ordering = ('-created_at',)
+    readonly_fields = ('customer_address', 'created_at')
+    fieldsets = [
+        ('Customer & Property', {'fields': ('customer', 'property', 'customer_address')}),
+        ('Quote Details', {
+            'fields': ('service_type', 'estimated_square_footage', 'estimated_total', 'status', 'notes'),
+        }),
+        ('Requested Time', {'fields': ('requested_date', 'requested_time_window')}),
+        ('Scheduling', {
+            'fields': ('scheduled_start', 'scheduled_end'),
+            'description': 'Set the day, the start time and the end time you will do the work.',
+        }),
+        ('System Timestamps', {'fields': ('created_at',), 'classes': ('collapse',)}),
+    ]
     
     # Dropdown menu action shortcut to convert quotes
     actions = ['convert_quotes_to_invoices']
+
+    def get_urls(self):
+        custom_urls = [
+            path(
+                'schedule/',
+                self.admin_site.admin_view(self.schedule_view),
+                name='business_manager_quote_schedule',
+            ),
+        ]
+        return custom_urls + super().get_urls()
+
+    def schedule_view(self, request):
+        """Show the booked work for the next 30 days and mark jobs that overlap."""
+        today = timezone.localdate()
+        horizon = today + datetime.timedelta(days=30)
+
+        upcoming = (
+            Quote.objects.select_related('customer', 'property')
+            .exclude(status='expired')
+            .filter(scheduled_start__date__gte=today, scheduled_start__date__lte=horizon)
+            .order_by('scheduled_start')
+        )
+
+        jobs_by_day = {}
+        for quote in upcoming:
+            day = timezone.localtime(quote.scheduled_start).date()
+            jobs_by_day.setdefault(day, []).append(quote)
+
+        days = []
+        for day in sorted(jobs_by_day):
+            jobs = sorted(jobs_by_day[day], key=lambda job: job.scheduled_start)
+            for index, job in enumerate(jobs):
+                job.overlaps_previous = False
+                if index > 0:
+                    previous = jobs[index - 1]
+                    previous_end = previous.scheduled_end or previous.scheduled_start
+                    job.overlaps_previous = previous_end > job.scheduled_start
+            days.append({'date': day, 'jobs': jobs})
+
+        waiting = (
+            Quote.objects.select_related('customer', 'property')
+            .filter(scheduled_start__isnull=True, status='pending')
+            .order_by('requested_date', 'id')
+        )
+
+        context = {
+            **self.admin_site.each_context(request),
+            'title': 'Schedule',
+            'days': days,
+            'waiting': waiting,
+            'horizon': horizon,
+        }
+        return render(request, 'admin/quote_schedule.html', context)
 
     @admin.action(description="Convert selected pending quotes to unpaid invoices")
     def convert_quotes_to_invoices(self, request, queryset):
@@ -58,11 +181,11 @@ class QuoteAdmin(ModelAdmin):
             self.message_user(request, "No invoices were created. Make sure the quotes you selected are marked as 'Pending Review'.", messages.WARNING)
 
 
-class InvoiceAdmin(ModelAdmin):
+class InvoiceAdmin(CustomerAddressMixin, ModelAdmin):
     list_display = ('invoice_number', 'customer', 'final_amount', 'status', 'paid_date', 'pdf_generated', 'pdf_emailed', 'download_pdf_button', 'due_date')
     list_filter = ('status', 'pdf_generated', 'pdf_emailed', 'due_date')
-    search_fields = ('invoice_number', 'customer__name', 'customer__email')
-    readonly_fields = ('invoice_number', 'issue_date', 'created_at')
+    search_fields = ('invoice_number', 'customer__name', 'customer__email', 'customer__billing_address', 'service_address')
+    readonly_fields = ('invoice_number', 'issue_date', 'created_at', 'customer_address')
     ordering = ('-issue_date',)
     
     actions = ['email_selected_invoices']
@@ -89,7 +212,11 @@ class InvoiceAdmin(ModelAdmin):
         self.message_user(request, f"Successfully emailed {sent_count} invoice notification alert(s).", messages.SUCCESS)
 
     fieldsets = [
-        ('Core Parameters', {'fields': ('invoice_number', 'customer', 'originating_quote')}),
+        ('Core Parameters', {'fields': ('invoice_number', 'customer', 'customer_address', 'originating_quote')}),
+        ('Addresses', {
+            'fields': ('billing_address', 'service_address'),
+            'description': 'Filled from the customer when empty. Edit them to change this bill only.',
+        }),
         ('Financial Terms', {'fields': ('final_amount', 'status', 'paid_date', 'due_date')}),
         ('System Timestamps', {'fields': ('issue_date', 'created_at'), 'classes': ('collapse',)}),
     ]
@@ -220,6 +347,7 @@ except admin.sites.NotRegistered:
     pass
 
 admin.site.register(Customer, CustomerAdmin)
+admin.site.register(Property, PropertyAdmin)
 admin.site.register(Quote, QuoteAdmin)
 admin.site.register(Invoice, InvoiceAdmin)
 admin.site.register(Transaction, TransactionAdmin)
@@ -288,6 +416,7 @@ def dashboard_callback(request, context):
         "recent_transactions": Transaction.objects.all()[:5],
         "transaction_add_url": reverse('admin:business_manager_transaction_add'),
         "transaction_list_url": reverse('admin:business_manager_transaction_changelist'),
+        "schedule_url": reverse('admin:business_manager_quote_schedule'),
     })
     
     return context

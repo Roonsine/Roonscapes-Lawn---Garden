@@ -1,0 +1,91 @@
+{% extends "admin/base_site.html" %}
+
+{% block content %}
+<div class="p-6 max-w-6xl mx-auto">
+    <div class="mb-6">
+        <p class="text-sm text-gray-600 dark:text-gray-400">
+            Booked work from today to {{ horizon|date:"M j, Y" }}. Open a quote and set the scheduled start and end time to book it.
+        </p>
+    </div>
+
+    {% for day in days %}
+    <section class="bg-slate-800 rounded-xl border border-slate-700 shadow-sm mb-6 overflow-hidden">
+        <h2 class="px-5 py-3 text-sm font-bold uppercase tracking-wider text-emerald-300 bg-slate-900 border-b border-slate-700">
+            {{ day.date|date:"l, M j, Y" }}
+        </h2>
+        <div class="overflow-x-auto">
+            <table class="w-full text-sm text-left">
+                <thead class="text-xs uppercase tracking-wide text-slate-300 bg-slate-900">
+                    <tr>
+                        <th scope="col" class="px-5 py-3">Time</th>
+                        <th scope="col" class="px-5 py-3">Customer</th>
+                        <th scope="col" class="px-5 py-3">Property</th>
+                        <th scope="col" class="px-5 py-3">Service</th>
+                        <th scope="col" class="px-5 py-3">Status</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-700">
+                    {% for job in day.jobs %}
+                    <tr class="text-slate-100">
+                        <td class="px-5 py-3 whitespace-nowrap">
+                            {{ job.scheduled_start|date:"g:i A" }}{% if job.scheduled_end %} to {{ job.scheduled_end|date:"g:i A" }}{% endif %}
+                            {% if job.overlaps_previous %}
+                            <span class="ml-2 text-xs font-bold text-amber-300">Overlaps</span>
+                            {% endif %}
+                        </td>
+                        <td class="px-5 py-3">
+                            <a href="{% url 'admin:business_manager_quote_change' job.id %}" class="text-emerald-300 hover:text-emerald-200">{{ job.customer.name }}</a>
+                        </td>
+                        <td class="px-5 py-3">{{ job.property.label|default:"—" }}</td>
+                        <td class="px-5 py-3">{{ job.service_type }}</td>
+                        <td class="px-5 py-3">{{ job.get_status_display }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </section>
+    {% empty %}
+    <p class="p-5 mb-6 text-sm text-slate-300 bg-slate-800 rounded-xl border border-slate-700">
+        Nothing booked yet. Open a quote and set the scheduled start and end time.
+    </p>
+    {% endfor %}
+
+    <section class="bg-slate-800 rounded-xl border border-slate-700 shadow-sm overflow-hidden">
+        <h2 class="px-5 py-3 text-sm font-bold uppercase tracking-wider text-amber-300 bg-slate-900 border-b border-slate-700">
+            Waiting for a booking ({{ waiting|length }})
+        </h2>
+        {% if waiting %}
+        <div class="overflow-x-auto">
+            <table class="w-full text-sm text-left">
+                <thead class="text-xs uppercase tracking-wide text-slate-300 bg-slate-900">
+                    <tr>
+                        <th scope="col" class="px-5 py-3">Customer</th>
+                        <th scope="col" class="px-5 py-3">Property</th>
+                        <th scope="col" class="px-5 py-3">Service</th>
+                        <th scope="col" class="px-5 py-3">Requested</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-700">
+                    {% for job in waiting %}
+                    <tr class="text-slate-100">
+                        <td class="px-5 py-3">
+                            <a href="{% url 'admin:business_manager_quote_change' job.id %}" class="text-emerald-300 hover:text-emerald-200">{{ job.customer.name }}</a>
+                        </td>
+                        <td class="px-5 py-3">{{ job.property.label|default:"—" }}</td>
+                        <td class="px-5 py-3">{{ job.service_type }}</td>
+                        <td class="px-5 py-3 whitespace-nowrap">
+                            {% if job.requested_date %}{{ job.requested_date|date:"M j, Y" }}{% else %}No date{% endif %}
+                            &middot; {{ job.get_requested_time_window_display }}
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <p class="p-5 text-sm text-slate-300">No quotes are waiting for a booking.</p>
+        {% endif %}
+    </section>
+</div>
+{% endblock %}

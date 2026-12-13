@@ -125,7 +125,16 @@
                     <div style="font-size: 15px; font-weight: bold; margin-top: 4px; color: #0f172a;">{{ invoice.customer.name }}</div>
                     <div style="color: #475569;">{{ invoice.customer.email }}</div>
                     {% if invoice.customer.phone %}<div style="color: #475569;">{{ invoice.customer.phone }}</div>{% endif %}
-                    {% if invoice.customer.address %}<div style="margin-top: 4px; font-style: italic; color: #334155;">📍 {{ invoice.customer.address }}</div>{% endif %}
+                    <div style="margin-top: 6px; color: #334155;">
+                        <span style="font-size: 11px; font-weight: bold; text-transform: uppercase;">Bill To:</span>
+                        <div>{{ invoice.billing_address|default:invoice.customer.billing_address|linebreaksbr }}</div>
+                    </div>
+                    {% if invoice.service_address and invoice.service_address != invoice.billing_address %}
+                    <div style="margin-top: 6px; color: #334155;">
+                        <span style="font-size: 11px; font-weight: bold; text-transform: uppercase;">Service Address:</span>
+                        <div>{{ invoice.service_address|linebreaksbr }}</div>
+                    </div>
+                    {% endif %}
                 </td>
                 <td class="meta-cell text-right" style="width: 45%;">
                     <strong style="color: #475569; font-size: 11px; text-transform: uppercase;">Billing Terms:</strong>
@@ -147,30 +156,24 @@
                 </tr>
             </thead>
             <tbody>
+                {% for item in line_items %}
                 <tr>
-                    <td>
-                        <strong>
-                            {% if invoice.originating_quote %}
-                                {{ invoice.originating_quote.service_type }}
-                            {% else %}
-                                Custom Groundskeeping Assignment
-                            {% endif %}
-                        </strong>
-                    </td>
-                    <td class="text-right text-slate-500">
-                        {% if invoice.originating_quote and invoice.originating_quote.estimated_square_footage %}
-                            {{ invoice.originating_quote.estimated_square_footage|floatformat:0 }} Sq Ft
-                        {% else %}
-                            Flat Rate Service
-                        {% endif %}
-                    </td>
+                    <td><strong>{{ item.description }}</strong></td>
+                    <td class="text-right" style="color: #64748b;">{{ item.metric }}</td>
+                    <td class="text-right" style="font-weight: bold;">${{ item.total|floatformat:2 }}</td>
+                </tr>
+                {% empty %}
+                <tr>
+                    <td><strong>Groundskeeping Service</strong></td>
+                    <td class="text-right" style="color: #64748b;">Flat Rate</td>
                     <td class="text-right" style="font-weight: bold;">${{ invoice.final_amount|floatformat:2 }}</td>
                 </tr>
+                {% endfor %}
 
                 <!-- Summary Row Blocs -->
                 <tr>
                     <td colspan="2" class="text-right bg-summary">Subtotal:</td>
-                    <td class="text-right bg-summary">${{ invoice.final_amount|floatformat:2 }}</td>
+                    <td class="text-right bg-summary">${{ subtotal|floatformat:2 }}</td>
                 </tr>
                 <tr>
                     <td colspan="2" class="text-right final-total">Total Balance Due (CAD):</td>

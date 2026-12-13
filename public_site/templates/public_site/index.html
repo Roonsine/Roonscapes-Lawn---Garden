@@ -90,37 +90,61 @@
                 <div class="quote-fields">
                     <div class="quote-field">
                         <label for="quote_name">Full Name</label>
-                        <input type="text" id="quote_name" name="name" required>
+                        <input type="text" id="quote_name" name="name" value="{{ form.name }}" required>
                     </div>
                     <div class="quote-field">
                         <label for="quote_email">Email</label>
-                        <input type="email" id="quote_email" name="email" required>
+                        <input type="email" id="quote_email" name="email" value="{{ form.email }}" required>
                     </div>
                     <div class="quote-field">
                         <label for="quote_phone">Phone</label>
-                        <input type="text" id="quote_phone" name="phone">
+                        <input type="text" id="quote_phone" name="phone" value="{{ form.phone }}">
                     </div>
                     <div class="quote-field">
                         <label for="quote_address">Service Address</label>
-                        <input type="text" id="quote_address" name="address" required>
+                        <input type="text" id="quote_address" name="service_address" value="{{ form.service_address }}" placeholder="Street, city, postal code" required>
+                    </div>
+                    <div class="quote-field">
+                        <label for="quote_billing_address">Billing Address</label>
+                        <input type="text" id="quote_billing_address" name="billing_address" value="{{ form.billing_address }}" placeholder="Street, city, postal code">
+                    </div>
+                    <div class="quote-field">
+                        <label for="billing_same_as_service" class="quote-checkbox">
+                            <input type="checkbox" id="billing_same_as_service" name="billing_same_as_service" value="yes"{% if form.billing_same_as_service == "yes" %} checked{% endif %}>
+                            <span>Billing address is the same as my service address</span>
+                        </label>
+                    </div>
+                    <div class="quote-field">
+                        <label for="quote_date">Requested Date</label>
+                        <input type="date" id="quote_date" name="requested_date" value="{{ form.requested_date }}" required>
+                        <small>We will confirm the time with you.</small>
+                    </div>
+                    <div class="quote-field">
+                        <label for="quote_time">Requested Time</label>
+                        <select id="quote_time" name="requested_time_window">
+                            <option value="morning"{% if form.requested_time_window == "morning" %} selected{% endif %}>Morning (8 am - 12 pm)</option>
+                            <option value="afternoon"{% if form.requested_time_window == "afternoon" %} selected{% endif %}>Afternoon (12 pm - 4 pm)</option>
+                            <option value="evening"{% if form.requested_time_window == "evening" %} selected{% endif %}>Evening (4 pm - 8 pm)</option>
+                            <option value="anytime"{% if form.requested_time_window == "anytime" %} selected{% endif %}>Any time that day</option>
+                        </select>
                     </div>
                 </div>
 
                 <div class="quote-field">
                     <label for="service_type">Select Core Service</label>
                     <select id="service_type" name="service_type">
-                        <option value="Lawn Maintenance">Basic Cut (Mow &amp; Blow)</option>
-                        <option value="Weeding Maintenance">Weeding &amp; Routine Gardening Maintenance</option>
+                        <option value="Lawn Maintenance"{% if form.service_type == "Lawn Maintenance" %} selected{% endif %}>Basic Cut (Mow &amp; Blow)</option>
+                        <option value="Weeding Maintenance"{% if form.service_type == "Weeding Maintenance" %} selected{% endif %}>Weeding &amp; Routine Gardening Maintenance</option>
                     </select>
                 </div>
 
                 <div id="lawn_group" class="quote-service-fields">
                     <div class="quote-field">
                         <label for="sq_ft">Estimated Lawn Size (Square Footage)</label>
-                        <input type="number" id="sq_ft" name="sq_ft" value="1000" min="0" step="100">
+                        <input type="number" id="sq_ft" name="sq_ft" value="{{ form.sq_ft|default:1000 }}" min="0" step="100">
                     </div>
                     <label for="include_edging" class="quote-checkbox">
-                        <input type="checkbox" id="include_edging" name="include_edging" value="yes">
+                        <input type="checkbox" id="include_edging" name="include_edging" value="yes"{% if form.include_edging == "yes" %} checked{% endif %}>
                         <span>Include Professional Edging (+$10 flat base rate)</span>
                     </label>
                 </div>
@@ -128,14 +152,14 @@
                 <div id="gardening_group" class="quote-service-fields quote-hidden">
                     <div class="quote-field">
                         <label for="weeding_hours">Estimated Maintenance Time (Hours)</label>
-                        <input type="number" id="weeding_hours" name="weeding_hours" value="1" min="1">
+                        <input type="number" id="weeding_hours" name="weeding_hours" value="{{ form.weeding_hours|default:1 }}" min="1">
                         <small>Billed at $40.00/hour</small>
                     </div>
                 </div>
 
                 <div class="quote-field">
                     <label for="quote_notes">Special Notes / Access Information</label>
-                    <textarea id="quote_notes" name="notes" rows="4"></textarea>
+                    <textarea id="quote_notes" name="notes" rows="4">{{ form.notes }}</textarea>
                 </div>
 
                 <div class="quote-price" aria-live="polite">
@@ -159,6 +183,27 @@
     const edgingCheckbox = document.getElementById('include_edging');
     const hoursInput = document.getElementById('weeding_hours');
     const priceDisplay = document.getElementById('live_price_display');
+
+    const serviceAddressInput = document.getElementById('quote_address');
+    const billingAddressInput = document.getElementById('quote_billing_address');
+    const sameBillingCheckbox = document.getElementById('billing_same_as_service');
+
+    function syncBillingAddress() {
+        if (sameBillingCheckbox.checked) {
+            billingAddressInput.value = serviceAddressInput.value;
+            billingAddressInput.disabled = true;
+        } else {
+            billingAddressInput.disabled = false;
+        }
+    }
+
+    sameBillingCheckbox.addEventListener('change', syncBillingAddress);
+    serviceAddressInput.addEventListener('input', function () {
+        if (sameBillingCheckbox.checked) {
+            billingAddressInput.value = serviceAddressInput.value;
+        }
+    });
+    syncBillingAddress();
 
     function updateFormFieldsAndCalculate() {
         const service = serviceSelect.value;

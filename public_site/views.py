@@ -1,6 +1,8 @@
 from django.shortcuts import render, redirect
 from django.contrib import messages
-from business_manager.models import Customer, Quote
+from django.utils import timezone
+from django.utils.dateparse import parse_date
+from business_manager.models import Customer, Property, Quote
 from decimal import Decimal
 import math
 
@@ -8,15 +10,44 @@ import math
 def home_page(request):
     if request.method == "POST":
         # 1. Capture the fields from the upgraded HTML form.
-        name = request.POST.get('name')
-        email = request.POST.get('email').strip().lower()
+        name = request.POST.get('name', '')
+        email = (request.POST.get('email') or '').strip().lower()
         phone = request.POST.get('phone')
-        address = request.POST.get('address')
+        service_address = (request.POST.get('service_address') or '').strip()
+        billing_same_as_service = request.POST.get('billing_same_as_service') == 'yes'
+        billing_address = (request.POST.get('billing_address') or '').strip()
+        if billing_same_as_service:
+            billing_address = service_address
+        requested_date = parse_date(request.POST.get('requested_date') or '')
+        requested_time_window = request.POST.get('requested_time_window', 'anytime')
+        if requested_time_window not in dict(Quote.TIME_WINDOW_CHOICES):
+            requested_time_window = 'anytime'
+
+        # The service address is required, so a quote always says where the work happens.
+        if not service_address:
+            messages.error(request, 'Please add the address where the work happens.')
+            return render(request, 'public_site/index.html', {'form': request.POST})
+
+        # A bill needs an address. The checkbox copies the service address.
+        if not billing_address:
+            messages.error(
+                request,
+                'Please add the billing address, or tick the box if it is the same as the service address.',
+            )
+            return render(request, 'public_site/index.html', {'form': request.POST})
+
+        # The requested date is required, so the customer books a day for the work.
+        if requested_date is None:
+            messages.error(request, 'Please choose the day you would like the work done.')
+            return render(request, 'public_site/index.html', {'form': request.POST})
+        if requested_date < timezone.localdate():
+            messages.error(request, 'Please choose today or a later date.')
+            return render(request, 'public_site/index.html', {'form': request.POST})
 
         service_type = request.POST.get('service_type', 'Lawn Maintenance')
         sq_ft = request.POST.get('sq_ft', '0')
         include_edging = request.POST.get('include_edging') == 'yes'
-        weeding_hours = int(request.POST.get('weeding_hours', 0))
+        weeding_hours = request.POST.get('weeding_hours', 0)
         notes = request.POST.get('notes', '')
 
         try:
@@ -36,8 +67,20 @@ def home_page(request):
             defaults={
                 'name': name,
                 'phone': phone,
-                'address': address
+                'billing_address': billing_address,
             }
+        )
+
+        # Keep the billing address current, since the customer just told us where to bill.
+        if billing_address and customer.billing_address != billing_address:
+            customer.billing_address = billing_address
+            customer.save(update_fields=['billing_address'])
+
+        # 3. Each address is its own property, so a customer can have more than one.
+        service_property, _ = Property.objects.get_or_create(
+            customer = customer,
+            service_address = service_address,
+            defaults = {'label': service_address.splitlines()[0][:100]},
         )
 
         calculated_total = Decimal('0.00')
@@ -76,13 +119,20 @@ def home_page(request):
         # 4. Save the new quote directly into your business manager tables
         Quote.objects.create(
             customer = customer,
+            property = service_property,
             service_type = final_service_desc,
             estimated_square_footage = sq_ft,
             notes = notes,
             estimated_total = calculated_total,
-            status = 'pending'
+            status = 'pending',
+            requested_date = requested_date,
+            requested_time_window = requested_time_window,
         )
 
-        messages.success(request, f"Thanks {name}! Your estimate of ${calculated_total:,.2f} was submitted successfully!")
+        messages.success(
+            request,
+            f"Thanks {name}! We got your request for {requested_date:%b} {requested_date.day}. "
+            f"Your estimate is ${calculated_total:,.2f}.",
+        )
         return redirect('home')
     return render(request, 'public_site/index.html')
