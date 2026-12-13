@@ -9,6 +9,7 @@ from django.shortcuts import get_object_or_404, render
 from django.urls import path
 from unfold.admin import ModelAdmin, TabularInline
 from django.urls import reverse
+from django.utils.dateparse import parse_datetime
 from django.utils.html import format_html
 from django.utils import timezone
 
@@ -58,6 +59,20 @@ class CustomerAddressMixin:
         return super().formfield_for_foreignkey(db_field, request, **kwargs)
 
 
+def job_range(quote):
+    """Return the booked start and end of a quote as local times."""
+    start = timezone.localtime(quote.scheduled_start)
+    end = timezone.localtime(quote.scheduled_end) if quote.scheduled_end else start
+    return start, end
+
+
+def jobs_overlap(first, second):
+    """Return True when the booked times of two quotes overlap."""
+    first_start, first_end = job_range(first)
+    second_start, second_end = job_range(second)
+    return first_start < second_end and second_start < first_end
+
+
 class PropertyInline(TabularInline):
     model = Property
     extra = 1
@@ -87,7 +102,7 @@ class QuoteAdmin(CustomerAddressMixin, ModelAdmin):
     list_filter = ('status', 'service_type', 'property', 'requested_date', 'requested_time_window', 'scheduled_start', 'created_at')
     search_fields = ('customer__name', 'customer__email', 'customer__billing_address', 'property__label', 'property__service_address', 'service_type')
     ordering = ('-created_at',)
-    readonly_fields = ('customer_address', 'created_at')
+    readonly_fields = ('customer_address', 'schedule_clashes', 'created_at')
     fieldsets = [
         ('Customer & Property', {'fields': ('customer', 'property', 'customer_address')}),
         ('Quote Details', {
@@ -95,7 +110,7 @@ class QuoteAdmin(CustomerAddressMixin, ModelAdmin):
         }),
         ('Requested Time', {'fields': ('requested_date', 'requested_time_window')}),
         ('Scheduling', {
-            'fields': ('scheduled_start', 'scheduled_end'),
+            'fields': ('scheduled_start', 'scheduled_end', 'schedule_clashes'),
             'description': 'Set the day, the start time and the end time you will do the work.',
         }),
         ('System Timestamps', {'fields': ('created_at',), 'classes': ('collapse',)}),
@@ -104,6 +119,9 @@ class QuoteAdmin(CustomerAddressMixin, ModelAdmin):
     # Dropdown menu action shortcut to convert quotes
     actions = ['convert_quotes_to_invoices']
 
+    class Media:
+        js = ('business_manager/quote_schedule_check.js',)
+
     def get_urls(self):
         custom_urls = [
             path(
@@ -111,8 +129,60 @@ class QuoteAdmin(CustomerAddressMixin, ModelAdmin):
                 self.admin_site.admin_view(self.schedule_view),
                 name='business_manager_quote_schedule',
             ),
+            path(
+                'clashes/',
+                self.admin_site.admin_view(self.clashes_view),
+                name='business_manager_quote_clashes',
+            ),
         ]
         return custom_urls + super().get_urls()
+
+    @admin.display(description='Clashes')
+    def schedule_clashes(self, obj):
+        """Placeholder the form script fills with any clashing booking."""
+        return format_html(
+            '<div id="schedule-clash-warning" class="text-sm font-semibold" '
+            'data-check-url="{}" data-quote-id="{}"></div>',
+            reverse('admin:business_manager_quote_clashes'),
+            obj.pk if obj else '',
+        )
+
+    @staticmethod
+    def read_datetime(value):
+        if not value:
+            return None
+        moment = parse_datetime(value)
+        if moment is not None and timezone.is_naive(moment):
+            moment = timezone.make_aware(moment)
+        return moment
+
+    def clashes_view(self, request):
+        """Return the booked quotes that overlap a proposed time, for the quote form."""
+        start = self.read_datetime(request.GET.get('start'))
+        end = self.read_datetime(request.GET.get('end')) or start
+        exclude_id = request.GET.get('exclude') or None
+        if start is None:
+            return JsonResponse({'clashes': []})
+
+        clashes = Quote.schedule_clashes(start, end, exclude_id=exclude_id)
+        payload = [
+            {
+                'id': quote.id,
+                'customer': quote.customer.name,
+                'start': timezone.localtime(quote.scheduled_start).strftime('%b %d, %I:%M %p'),
+                'end': timezone.localtime(quote.scheduled_end).strftime('%I:%M %p') if quote.scheduled_end else '',
+                'url': reverse('admin:business_manager_quote_change', args=[quote.id]),
+            }
+            for quote in clashes
+        ]
+        return JsonResponse({'clashes': payload})
+
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        clashes = Quote.schedule_clashes(obj.scheduled_start, obj.scheduled_end, exclude_id=obj.pk)
+        if clashes:
+            names = ', '.join(f'#{quote.id} {quote.customer.name}' for quote in clashes)
+            self.message_user(request, f'This booking overlaps: {names}.', messages.WARNING)
 
     def schedule_view(self, request):
         """Show the booked work for the next 30 days and mark jobs that overlap."""
@@ -134,12 +204,9 @@ class QuoteAdmin(CustomerAddressMixin, ModelAdmin):
         days = []
         for day in sorted(jobs_by_day):
             jobs = sorted(jobs_by_day[day], key=lambda job: job.scheduled_start)
-            for index, job in enumerate(jobs):
-                job.overlaps_previous = False
-                if index > 0:
-                    previous = jobs[index - 1]
-                    previous_end = previous.scheduled_end or previous.scheduled_start
-                    job.overlaps_previous = previous_end > job.scheduled_start
+            for job in jobs:
+                clashes = [other for other in jobs if other.id != job.id and jobs_overlap(job, other)]
+                job.clash_text = ', '.join(f'#{other.id}' for other in clashes)
             days.append({'date': day, 'jobs': jobs})
 
         waiting = (

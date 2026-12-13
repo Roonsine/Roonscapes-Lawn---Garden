@@ -138,6 +138,25 @@ class Quote(models.Model):
         if self.scheduled_start and self.scheduled_end and self.scheduled_end <= self.scheduled_start:
             raise ValidationError({'scheduled_end': 'The end time must be after the start time.'})
 
+    @classmethod
+    def schedule_clashes(cls, start, end=None, exclude_id=None):
+        """Return the booked quotes whose time overlaps the given start and end."""
+        if start is None:
+            return cls.objects.none()
+        end = end or start
+        clashes = (
+            cls.objects.select_related('customer')
+            .exclude(status='expired')
+            .filter(scheduled_start__lt=end)
+            .filter(
+                models.Q(scheduled_end__gt=start)
+                | models.Q(scheduled_end__isnull=True, scheduled_start__gte=start)
+            )
+        )
+        if exclude_id:
+            clashes = clashes.exclude(pk=exclude_id)
+        return clashes.order_by('scheduled_start')
+
     def __str__(self):
         return f"Quote #{self.id} - {self.customer.name} ({self.service_type})"
 

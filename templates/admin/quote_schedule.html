@@ -29,8 +29,8 @@
                     <tr class="text-slate-100">
                         <td class="px-5 py-3 whitespace-nowrap">
                             {{ job.scheduled_start|date:"g:i A" }}{% if job.scheduled_end %} to {{ job.scheduled_end|date:"g:i A" }}{% endif %}
-                            {% if job.overlaps_previous %}
-                            <span class="ml-2 text-xs font-bold text-amber-300">Overlaps</span>
+                            {% if job.clash_text %}
+                            <span class="ml-2 text-xs font-bold text-amber-300">Clashes with {{ job.clash_text }}</span>
                             {% endif %}
                         </td>
                         <td class="px-5 py-3">
