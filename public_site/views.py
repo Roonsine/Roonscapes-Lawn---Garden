@@ -6,6 +6,16 @@ from business_manager.models import Customer, Property, Quote
 from decimal import Decimal
 import math
 
+def whole_number(raw):
+    """Return the whole number in raw, or None when the text is not a whole number."""
+    text = (raw or '').strip()
+    if text == '':
+        return 0
+    if not text.lstrip('+').isdigit():
+        return None
+    return int(text)
+
+
 # Create your views here.
 def home_page(request):
     if request.method == "POST":
@@ -45,26 +55,22 @@ def home_page(request):
             return render(request, 'public_site/index.html', {'form': request.POST})
 
         service_type = request.POST.get('service_type', 'Lawn Maintenance')
-        sq_ft = request.POST.get('sq_ft', '0')
         include_edging = request.POST.get('include_edging') == 'yes'
-        weeding_hours = request.POST.get('weeding_hours', 0)
         notes = request.POST.get('notes', '')
 
-        try:
-            sq_ft = int(sq_ft)
-        except (ValueError, TypeError):
-            sq_ft = 0
-
-        try:
-            weeding_hours = int(weeding_hours)
-        except (ValueError, TypeError):
-            weeding_hours = 0
-
         # Keep the numbers sane. A huge value makes an amount the database cannot read back.
+        sq_ft = whole_number(request.POST.get('sq_ft'))
+        if sq_ft is None:
+            messages.error(request, 'Please enter the lawn size as a whole number, for example 2000.')
+            return render(request, 'public_site/index.html', {'form': request.POST})
         if not 0 <= sq_ft <= 1000000:
             messages.error(request, 'Please enter a lawn size between 0 and 1,000,000 square feet.')
             return render(request, 'public_site/index.html', {'form': request.POST})
 
+        weeding_hours = whole_number(request.POST.get('weeding_hours'))
+        if weeding_hours is None:
+            messages.error(request, 'Please enter the maintenance time as a whole number of hours.')
+            return render(request, 'public_site/index.html', {'form': request.POST})
         if not 0 <= weeding_hours <= 100:
             messages.error(request, 'Please enter between 0 and 100 maintenance hours.')
             return render(request, 'public_site/index.html', {'form': request.POST})

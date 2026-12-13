@@ -79,7 +79,7 @@
             {% if messages %}
                 <div class="quote-messages">
                     {% for message in messages %}
-                        <div class="quote-message">{{ message }}</div>
+                        <div class="quote-message quote-message-{{ message.tags }}">{{ message }}</div>
                     {% endfor %}
                 </div>
             {% endif %}
@@ -141,7 +141,7 @@
                 <div id="lawn_group" class="quote-service-fields">
                     <div class="quote-field">
                         <label for="sq_ft">Estimated Lawn Size (Square Footage)</label>
-                        <input type="number" id="sq_ft" name="sq_ft" value="{{ form.sq_ft|default:1000 }}" min="0" step="100">
+                        <input type="number" id="sq_ft" name="sq_ft" value="{{ form.sq_ft|default:1000 }}" min="0" max="1000000" step="1">
                     </div>
                     <label for="include_edging" class="quote-checkbox">
                         <input type="checkbox" id="include_edging" name="include_edging" value="yes"{% if form.include_edging == "yes" %} checked{% endif %}>
@@ -152,7 +152,7 @@
                 <div id="gardening_group" class="quote-service-fields quote-hidden">
                     <div class="quote-field">
                         <label for="weeding_hours">Estimated Maintenance Time (Hours)</label>
-                        <input type="number" id="weeding_hours" name="weeding_hours" value="{{ form.weeding_hours|default:1 }}" min="1">
+                        <input type="number" id="weeding_hours" name="weeding_hours" value="{{ form.weeding_hours|default:1 }}" min="1" max="100" step="1">
                         <small>Billed at $40.00/hour</small>
                     </div>
                 </div>
@@ -166,6 +166,7 @@
                     <span>Calculated Estimate Preview</span>
                     <strong id="live_price_display">$35.00</strong>
                 </div>
+                <p id="live_price_warning" class="quote-price-warning" role="alert" aria-live="polite"></p>
 
                 <button type="submit" class="quote-submit">Submit Quote</button>
             </form>
@@ -205,41 +206,89 @@
     });
     syncBillingAddress();
 
+    const priceWarning = document.getElementById('live_price_warning');
+    const submitButton = document.querySelector('.quote-submit');
+
+    // Read a whole number inside the allowed range. Returns null when the text is not one.
+    function readWholeNumber(input, min, max) {
+        const raw = input.value.trim();
+        if (raw === '') {
+            return min > 0 ? null : 0;
+        }
+        if (!/^[+]?\d+$/.test(raw)) {
+            return null;
+        }
+        const value = Number(raw);
+        if (!Number.isFinite(value) || value < min || value > max) {
+            return null;
+        }
+        return value;
+    }
+
+    function showError(input, message) {
+        input.setAttribute('aria-invalid', 'true');
+        priceWarning.textContent = message;
+        priceDisplay.innerText = '$0.00';
+        submitButton.disabled = true;
+    }
+
+    function clearError(input) {
+        input.removeAttribute('aria-invalid');
+    }
+
     function updateFormFieldsAndCalculate() {
         const service = serviceSelect.value;
         let total = 0;
+        let problem = '';
 
         if (service === "Lawn Maintenance") {
             lawnGroup.style.display = "block";
             gardeningGroup.style.display = "none";
 
-            const sqFt = parseFloat(sqFtInput.value) || 0;
-            
-            // Basic cut rule: $35 baseline, $5 per 1,000 sq ft over 5,000
-            if (sqFt <= 5000) {
-                total += 35;
+            const sqFt = readWholeNumber(sqFtInput, 0, 1000000);
+            if (sqFt === null) {
+                problem = 'Lawn size must be a whole number from 0 to 1,000,000 square feet.';
             } else {
-                const intervals = Math.ceil((sqFt - 5000) / 1000);
-                total += 35 + (intervals * 5);
-            }
+                clearError(sqFtInput);
 
-            // Edging rule: $10 baseline, $5 per 1,000 sq ft over 5,000
-            if (edgingCheckbox.checked) {
-                total += 10;
-                if (sqFt > 5000) {
+                // Basic cut rule: $35 baseline, $5 per 1,000 sq ft over 5,000
+                if (sqFt <= 5000) {
+                    total += 35;
+                } else {
                     const intervals = Math.ceil((sqFt - 5000) / 1000);
-                    total += (intervals * 5);
+                    total += 35 + (intervals * 5);
+                }
+
+                // Edging rule: $10 baseline, $5 per 1,000 sq ft over 5,000
+                if (edgingCheckbox.checked) {
+                    total += 10;
+                    if (sqFt > 5000) {
+                        const intervals = Math.ceil((sqFt - 5000) / 1000);
+                        total += (intervals * 5);
+                    }
                 }
             }
         } else if (service === "Weeding Maintenance") {
             lawnGroup.style.display = "none";
             gardeningGroup.style.display = "block";
 
-            const hours = parseFloat(hoursInput.value) || 0;
-            total += hours * 40; // $40 per hour rule
+            const hours = readWholeNumber(hoursInput, 1, 100);
+            if (hours === null) {
+                problem = 'Hours must be a whole number from 1 to 100.';
+            } else {
+                clearError(hoursInput);
+                total += hours * 40; // $40 per hour rule
+            }
+        }
+
+        if (problem) {
+            showError(service === "Lawn Maintenance" ? sqFtInput : hoursInput, problem);
+            return;
         }
 
         priceDisplay.innerText = `$${total.toFixed(2)}`;
+        priceWarning.textContent = '';
+        submitButton.disabled = false;
     }
 
     serviceSelect.addEventListener('change', updateFormFieldsAndCalculate);

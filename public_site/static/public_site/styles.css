@@ -235,6 +235,23 @@ nav ul li a:hover {
     color: #235330;
 }
 
+#contact .quote-message-error {
+    border-color: #eec6c1;
+    background: #fdf1f0;
+    color: #8f2d21;
+}
+
+#contact .quote-price-warning {
+    margin: 0.6rem 0 0;
+    color: #8f2d21;
+    font-size: 0.9rem;
+    font-weight: 600;
+}
+
+#contact .quote-price-warning:empty {
+    display: none;
+}
+
 #contact .quote-form {
     display: grid;
     gap: 1.15rem;
@@ -331,6 +348,11 @@ nav ul li a:hover {
 #contact .quote-price strong {
     color: #2e6f40;
     font-size: 1.5rem;
+}
+
+#contact .quote-submit:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
 }
 
 #contact .quote-submit {
