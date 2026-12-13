@@ -4,7 +4,7 @@ import io
 import math
 from decimal import Decimal
 from django.db import models
-from django.core.validators import FileExtensionValidator, MinValueValidator
+from django.core.validators import FileExtensionValidator, MaxValueValidator, MinValueValidator
 from django.core.mail import EmailMessage
 from django.core.exceptions import ValidationError
 from django.template.loader import render_to_string
@@ -60,6 +60,7 @@ class Property(models.Model):
     estimated_square_footage = models.PositiveIntegerField(
         default=0,
         verbose_name='Estimated square footage',
+        validators=[MaxValueValidator(1000000)],
     )
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -95,9 +96,16 @@ class Quote(models.Model):
         help_text='Where the work happens.',
     )
     service_type = models.CharField(max_length=100)
-    estimated_square_footage = models.PositiveIntegerField(default=0)
+    estimated_square_footage = models.PositiveIntegerField(
+        default=0,
+        validators=[MaxValueValidator(1000000)],
+    )
     notes = models.TextField(blank=True, null=True)
-    estimated_total = models.DecimalField(max_digits=10, decimal_places=2)
+    estimated_total = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        validators=[MaxValueValidator(Decimal('99999999.99'))],
+    )
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
     requested_date = models.DateField(
         null=True,

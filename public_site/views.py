@@ -60,6 +60,15 @@ def home_page(request):
         except (ValueError, TypeError):
             weeding_hours = 0
 
+        # Keep the numbers sane. A huge value makes an amount the database cannot read back.
+        if not 0 <= sq_ft <= 1000000:
+            messages.error(request, 'Please enter a lawn size between 0 and 1,000,000 square feet.')
+            return render(request, 'public_site/index.html', {'form': request.POST})
+
+        if not 0 <= weeding_hours <= 100:
+            messages.error(request, 'Please enter between 0 and 100 maintenance hours.')
+            return render(request, 'public_site/index.html', {'form': request.POST})
+
 
         # 2. Get or create the customer profile using their email as a unique identifier.
         customer, created = Customer.objects.get_or_create(
