@@ -3,7 +3,7 @@ import datetime
 import io
 import math
 from decimal import Decimal
-from django.db import models
+from django.db import models, transaction
 from django.core.validators import FileExtensionValidator, MaxValueValidator, MinValueValidator
 from django.core.mail import EmailMessage
 from django.core.exceptions import ValidationError
@@ -161,6 +161,19 @@ class Quote(models.Model):
         return f"Quote #{self.id} - {self.customer.name} ({self.service_type})"
 
 
+class InvoiceNumberSequence(models.Model):
+    """The highest invoice number handed out so far. It only goes up."""
+
+    last_number = models.PositiveIntegerField(default=1000)
+
+
+class ReleasedInvoiceNumber(models.Model):
+    """A number from a deleted invoice that was never sent, free to use again."""
+
+    number = models.PositiveIntegerField(unique=True)
+    released_at = models.DateTimeField(auto_now_add=True)
+
+
 class Invoice(models.Model):
     STATUS_CHOICES = [
         ('unpaid', 'Unpaid'),
@@ -205,23 +218,7 @@ class Invoice(models.Model):
 
             # Assign sequential invoice numbers (e.g., INV-1001).
             if not self.invoice_number:
-                # 1. Look up the absolute latest created invoice row in the database
-                latest_invoice = Invoice.objects.order_by('-id').first()
-                
-                if latest_invoice and latest_invoice.invoice_number:
-                    try:
-                        # 2. Extract the numeric string part sitting right after 'INV-'
-                        # For example: if latest was 'INV-1005', this grabs '1005'
-                        number_part = latest_invoice.invoice_number.split('-')[1]
-                        next_number = int(number_part) + 1
-                    except (IndexError, ValueError):
-                        # Fallback protection in case an old test row has a random string format
-                        next_number = 1001
-                else:
-                    # 3. Starting baseline integer index point for your business tracking
-                    next_number = 1001
-                    
-                self.invoice_number = f"INV-{next_number}"
+                self.invoice_number = f"INV-{allocate_invoice_number()}"
                 
             if not self.due_date:
                 self.due_date = datetime.date.today() + datetime.timedelta(days=14)
@@ -363,6 +360,48 @@ class Invoice(models.Model):
         self.pdf_generated = True
         self.pdf_emailed = True
         self.save()
+
+
+def invoice_number_value(text):
+    """Return the number in INV-1001, or None when the text is not that shape."""
+    if not text:
+        return None
+    try:
+        return int(str(text).split('-')[1])
+    except (IndexError, ValueError):
+        return None
+
+
+def highest_invoice_number():
+    """Return the highest number used by an invoice that still exists."""
+    numbers = [invoice_number_value(value) for value in Invoice.objects.values_list('invoice_number', flat=True)]
+    return max((number for number in numbers if number is not None), default=1000)
+
+
+def allocate_invoice_number():
+    """Next number: the lowest released number, else one past the highest number used.
+
+    The counter is locked for the whole call, and it always ends at or above the
+    number handed out, so a number is never handed out twice.
+    """
+    with transaction.atomic():
+        sequence, created = InvoiceNumberSequence.objects.select_for_update().get_or_create(pk=1)
+        if created:
+            sequence.last_number = max(sequence.last_number, highest_invoice_number())
+            sequence.save(update_fields=['last_number'])
+
+        released = ReleasedInvoiceNumber.objects.select_for_update().order_by('number').first()
+        if released is None:
+            sequence.last_number += 1
+            sequence.save(update_fields=['last_number'])
+            return sequence.last_number
+
+        number = released.number
+        released.delete()
+        if number > sequence.last_number:
+            sequence.last_number = number
+            sequence.save(update_fields=['last_number'])
+        return number
 
 
 class Transaction(models.Model):

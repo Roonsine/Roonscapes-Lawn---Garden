@@ -10,7 +10,15 @@ from django.contrib.auth import get_user_model
 from django.urls import reverse
 from django.utils import timezone
 from PIL import Image
-from .models import Customer, Invoice, Quote, Transaction
+from .models import (
+    Customer,
+    Invoice,
+    InvoiceNumberSequence,
+    Quote,
+    ReleasedInvoiceNumber,
+    Transaction,
+    invoice_number_value,
+)
 from .receipt_ocr import extract_receipt_image, parse_receipt_text
 
 
@@ -268,6 +276,171 @@ class InvoicePaymentTransactionAdminTests(TestCase):
 
         self.assertEqual(response.status_code, 302)
         self.assertFalse(Transaction.objects.filter(pk=self.payment.pk).exists())
+
+
+class InvoiceNumberTests(TestCase):
+    """Numbers only go up, and a deleted unsent number may be used one more time."""
+
+    def setUp(self):
+        self.customer = Customer.objects.create(name="Number Client", email="numbers@example.com")
+
+    def make(self):
+        return Invoice.objects.create(
+            customer=self.customer,
+            due_date=timezone.localdate(),
+            final_amount="10.00",
+        )
+
+    def released(self):
+        return sorted(ReleasedInvoiceNumber.objects.values_list("number", flat=True))
+
+    def test_first_invoice_starts_at_1001(self):
+        self.assertEqual(self.make().invoice_number, "INV-1001")
+
+    def test_numbers_go_up_one_by_one(self):
+        numbers = [self.make().invoice_number for _ in range(3)]
+        self.assertEqual(numbers, ["INV-1001", "INV-1002", "INV-1003"])
+
+    def test_delete_then_recreate_uses_the_number_once(self):
+        first = self.make()
+        self.assertEqual(first.invoice_number, "INV-1001")
+
+        first.delete()
+        self.assertEqual(self.released(), [1001])
+
+        second = self.make()
+        self.assertEqual(second.invoice_number, "INV-1001")
+        self.assertEqual(self.released(), [])
+
+        third = self.make()
+        self.assertEqual(third.invoice_number, "INV-1002")
+        self.assertEqual(self.released(), [])
+
+    def test_two_deletes_give_each_number_out_once(self):
+        first = self.make()
+        second = self.make()
+        first.delete()
+        second.delete()
+        self.assertEqual(self.released(), [1001, 1002])
+
+        third = self.make()
+        fourth = self.make()
+        self.assertEqual([third.invoice_number, fourth.invoice_number], ["INV-1001", "INV-1002"])
+        self.assertEqual(self.released(), [])
+
+        fifth = self.make()
+        self.assertEqual(fifth.invoice_number, "INV-1003")
+
+    def test_live_invoices_never_share_a_number(self):
+        self.make()
+        second = self.make()
+        self.make()
+        second.delete()
+        reused = self.make()
+
+        self.assertEqual(reused.invoice_number, "INV-1002")
+        numbers = list(Invoice.objects.values_list("invoice_number", flat=True))
+        self.assertEqual(len(numbers), len(set(numbers)))
+
+    def test_emailed_number_is_never_reused(self):
+        sent = self.make()
+        sent.pdf_emailed = True
+        sent.save()
+        sent.delete()
+
+        self.assertEqual(self.released(), [])
+        self.assertEqual(self.make().invoice_number, "INV-1002")
+
+    def test_counter_stays_at_or_above_every_number_handed_out(self):
+        first = self.make()
+        self.make()
+        self.make()
+        first.delete()
+
+        reused = self.make()
+        self.assertEqual(reused.invoice_number, "INV-1001")
+
+        next_invoice = self.make()
+        self.assertEqual(next_invoice.invoice_number, "INV-1004")
+        self.assertEqual(InvoiceNumberSequence.objects.get(pk=1).last_number, 1004)
+
+    def test_number_in_text_is_read_back(self):
+        self.assertEqual(invoice_number_value("INV-1042"), 1042)
+        self.assertIsNone(invoice_number_value("1042"))
+
+
+class EmailedInvoiceDeleteTests(TestCase):
+    """A bill that was emailed to a customer cannot be deleted."""
+
+    def setUp(self):
+        user_model = get_user_model()
+        self.user = user_model.objects.create_superuser(
+            username="admin",
+            email="admin@example.com",
+            password="test-password",
+        )
+        self.client.force_login(self.user)
+        customer = Customer.objects.create(name="Sent Client", email="sent@example.com")
+        self.sent = Invoice.objects.create(
+            customer=customer,
+            due_date=timezone.localdate(),
+            final_amount="20.00",
+            pdf_emailed=True,
+        )
+        self.draft = Invoice.objects.create(
+            customer=customer,
+            due_date=timezone.localdate(),
+            final_amount="20.00",
+        )
+
+    def test_change_page_has_no_delete_link_for_an_emailed_invoice(self):
+        response = self.client.get(
+            reverse("admin:business_manager_invoice_change", args=[self.sent.pk])
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(
+            response, reverse("admin:business_manager_invoice_delete", args=[self.sent.pk])
+        )
+
+    def test_delete_page_of_an_emailed_invoice_is_blocked(self):
+        response = self.client.get(
+            reverse("admin:business_manager_invoice_delete", args=[self.sent.pk])
+        )
+
+        self.assertEqual(response.status_code, 403)
+        self.assertTrue(Invoice.objects.filter(pk=self.sent.pk).exists())
+
+    def test_delete_post_of_an_emailed_invoice_is_blocked(self):
+        response = self.client.post(
+            reverse("admin:business_manager_invoice_delete", args=[self.sent.pk]),
+            {"post": "yes"},
+        )
+
+        self.assertEqual(response.status_code, 403)
+        self.assertTrue(Invoice.objects.filter(pk=self.sent.pk).exists())
+
+    def test_unsent_invoice_can_still_be_deleted(self):
+        response = self.client.post(
+            reverse("admin:business_manager_invoice_delete", args=[self.draft.pk]),
+            {"post": "yes"},
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(Invoice.objects.filter(pk=self.draft.pk).exists())
+
+    def test_bulk_delete_is_blocked_when_an_emailed_invoice_is_selected(self):
+        response = self.client.post(
+            reverse("admin:business_manager_invoice_changelist"),
+            {
+                "action": "delete_selected",
+                "_selected_action": [self.sent.pk, self.draft.pk],
+                "post": "yes",
+            },
+        )
+
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(Invoice.objects.count(), 2)
 
 
 class ReceiptTextParserTests(SimpleTestCase):

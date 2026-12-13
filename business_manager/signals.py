@@ -1,7 +1,17 @@
-from django.db.models.signals import post_save
+from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
 
-from .models import Invoice, Transaction
+from .models import Invoice, ReleasedInvoiceNumber, Transaction, invoice_number_value
+
+
+@receiver(post_delete, sender=Invoice)
+def release_invoice_number(sender, instance, **kwargs):
+    """Free the number again only when the invoice was never sent to the customer."""
+    if instance.pdf_emailed:
+        return
+    number = invoice_number_value(instance.invoice_number)
+    if number is not None:
+        ReleasedInvoiceNumber.objects.get_or_create(number=number)
 
 
 @receiver(post_save, sender=Invoice)

@@ -268,6 +268,18 @@ class InvoiceAdmin(CustomerAddressMixin, ModelAdmin):
     download_pdf_button.short_description = "Actions" # Table column header text title
 
 
+    def has_delete_permission(self, request, obj=None):
+        """A bill that was emailed to a customer keeps its record and its number."""
+        if obj is not None and obj.pdf_emailed:
+            return False
+        return super().has_delete_permission(request, obj)
+
+    def get_deleted_objects(self, objs, request):
+        deleted_objects, model_count, perms_needed, protected = super().get_deleted_objects(objs, request)
+        if any(obj.pdf_emailed for obj in objs):
+            perms_needed.add('invoices that were emailed to a customer')
+        return deleted_objects, model_count, perms_needed, protected
+
     @admin.action(description="Email selected invoices to customers")
     def email_selected_invoices(self, request, queryset):
         """Batch triggers individual outbound email notifications with PDF spreadsheet attachments."""
