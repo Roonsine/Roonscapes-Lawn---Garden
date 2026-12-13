@@ -64,6 +64,7 @@
                         <th scope="col" class="px-5 py-3">Property</th>
                         <th scope="col" class="px-5 py-3">Service</th>
                         <th scope="col" class="px-5 py-3">Requested</th>
+                        <th scope="col" class="px-5 py-3 text-right">Booking</th>
                     </tr>
                 </thead>
                 <tbody class="divide-y divide-slate-700">
@@ -77,6 +78,12 @@
                         <td class="px-5 py-3 whitespace-nowrap">
                             {% if job.requested_date %}{{ job.requested_date|date:"M j, Y" }}{% else %}No date{% endif %}
                             &middot; {{ job.get_requested_time_window_display }}
+                        </td>
+                        <td class="px-5 py-3 text-right whitespace-nowrap">
+                            <a href="{% url 'admin:business_manager_quote_change' job.id %}"
+                               class="inline-block bg-emerald-700 hover:bg-emerald-800 text-white font-bold py-1 px-3 rounded text-xs">
+                                Set time
+                            </a>
                         </td>
                     </tr>
                     {% endfor %}
