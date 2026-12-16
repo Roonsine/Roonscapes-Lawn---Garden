@@ -234,11 +234,12 @@ DEFAULT_FROM_EMAIL = 'Roonscapes Lawn & Garden <{EMAIL_HOST_USER}>'
 
 STATIC_URL = 'static/'
 STATIC_ROOT = BASE_DIR / 'static_root'
-STATICFILES_DIRS = [
-    os.path.join(BASE_DIR, 'static')
-]
 MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
+# Where the backup command writes its zip files. Point this at a USB drive or another machine.
+BACKUP_DIR = env.str('BACKUP_DIR', default=str(BASE_DIR / 'backups'))
+# How many backup zip files to keep before the oldest ones are removed.
+BACKUP_KEEP = env.int('BACKUP_KEEP', default=14)
 TESSERACT_CMD = env.str('TESSERACT_CMD', default='')
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field

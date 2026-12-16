@@ -1,10 +1,16 @@
-from io import BytesIO
+from io import BytesIO, StringIO
 from unittest.mock import patch
 
 import datetime
+import shutil
+import tempfile
+import zipfile
 from decimal import Decimal
+from pathlib import Path
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import SimpleTestCase
+from django.core.management import call_command
+from django.core.management.base import CommandError
+from django.test import SimpleTestCase, override_settings
 from django.test import TestCase
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
@@ -935,3 +941,63 @@ class TransactionCategoryTests(TestCase):
         response = self.client.get(reverse("admin:business_manager_transaction_changelist"))
 
         self.assertContains(response, "Vehicle &amp; equipment")
+
+
+class BackupCommandTests(TestCase):
+    def setUp(self):
+        self.temp_dir = Path(tempfile.mkdtemp(prefix="roonscapes-backup-test-"))
+        self.addCleanup(shutil.rmtree, self.temp_dir, ignore_errors=True)
+        self.backup_dir = self.temp_dir / "backups"
+        self.media_root = self.temp_dir / "media"
+        (self.media_root / "website").mkdir(parents=True)
+        (self.media_root / "website" / "hero.txt").write_text("hero photo")
+        receipts = self.temp_dir / "private_receipts"
+        receipts.mkdir()
+        (receipts / "receipt.txt").write_text("receipt photo")
+
+        self.override = override_settings(
+            BACKUP_DIR=str(self.backup_dir),
+            BACKUP_KEEP=2,
+            MEDIA_ROOT=str(self.media_root),
+            BASE_DIR=self.temp_dir,
+        )
+        self.override.enable()
+        self.addCleanup(self.override.disable)
+
+    def zips(self):
+        return sorted(self.backup_dir.glob("roonscapes-backup-*.zip"))
+
+    def test_backup_puts_database_and_files_in_one_zip(self):
+        out = StringIO()
+
+        call_command("backup", stdout=out)
+
+        self.assertEqual(len(self.zips()), 1)
+        with zipfile.ZipFile(self.zips()[0]) as archive:
+            names = archive.namelist()
+            self.assertIn("db.sqlite3", names)
+            self.assertIn("media/website/hero.txt", names)
+            self.assertIn("private_receipts/receipt.txt", names)
+            self.assertEqual(archive.read("media/website/hero.txt"), b"hero photo")
+            self.assertTrue(archive.read("db.sqlite3").startswith(b"SQLite format 3\x00"))
+        self.assertIn("Backup saved", out.getvalue())
+        self.assertEqual(list(self.backup_dir.glob("*.part")), [])
+
+    def test_old_backups_beyond_keep_are_removed(self):
+        self.backup_dir.mkdir(parents=True)
+        for name in ("2026-01-01-000000", "2026-01-02-000000"):
+            (self.backup_dir / f"roonscapes-backup-{name}.zip").write_bytes(b"old")
+
+        call_command("backup", stdout=StringIO())
+
+        names = [path.name for path in self.zips()]
+        self.assertEqual(len(names), 2)
+        self.assertNotIn("roonscapes-backup-2026-01-01-000000.zip", names)
+        self.assertIn("roonscapes-backup-2026-01-02-000000.zip", names)
+
+    def test_bad_target_folder_gives_a_clear_error(self):
+        blocker = self.temp_dir / "blocker"
+        blocker.write_text("not a folder")
+
+        with self.assertRaises(CommandError):
+            call_command("backup", target=str(blocker / "sub"), stdout=StringIO())
