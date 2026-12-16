@@ -238,6 +238,8 @@ MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
 # Where the backup command writes its zip files. Point this at a USB drive or another machine.
 BACKUP_DIR = env.str('BACKUP_DIR', default=str(BASE_DIR / 'backups'))
+# Optional mounted shared folder on another PC. Each new backup is copied there too.
+BACKUP_COPY_DIR = env.str('BACKUP_COPY_DIR', default='')
 # How many backup zip files to keep before the oldest ones are removed.
 BACKUP_KEEP = env.int('BACKUP_KEEP', default=14)
 TESSERACT_CMD = env.str('TESSERACT_CMD', default='')

@@ -1,5 +1,7 @@
 """Make one backup zip file with the database, website photos and receipts."""
 
+import os
+import shutil
 import sqlite3
 import tempfile
 import zipfile
@@ -84,6 +86,38 @@ class Command(BaseCommand):
             f'({file_count} files, {size_mb:.1f} MB). '
             f'Kept {len(kept)} backup(s).'
         ))
+
+        copy_dir = str(getattr(settings, 'BACKUP_COPY_DIR', '') or '').strip()
+        if copy_dir:
+            self._copy_to_shared_folder(Path(copy_dir).expanduser(), final_path, keep)
+
+    def _copy_to_shared_folder(self, copy_dir, zip_path, keep):
+        """Copy the new backup to the mounted PC folder, and trim old copies there."""
+        if not copy_dir.is_dir():
+            self.stderr.write(self.style.WARNING(
+                f'PC backup folder is not available: {copy_dir}. Kept the local backup only.'
+            ))
+            return
+        if not os.path.ismount(copy_dir):
+            self.stderr.write(self.style.WARNING(
+                f'PC backup folder is not mounted: {copy_dir}. Kept the local backup only.'
+            ))
+            return
+        try:
+            shutil.copy2(zip_path, copy_dir / zip_path.name)
+        except OSError as exc:
+            self.stderr.write(self.style.WARNING(
+                f'Could not copy the backup to {copy_dir}: {exc}. Kept the local backup only.'
+            ))
+            return
+
+        copies = sorted(copy_dir.glob(f'{BACKUP_PREFIX}*.zip'))
+        for old in copies[:-keep]:
+            try:
+                old.unlink()
+            except OSError:
+                pass
+        self.stdout.write(self.style.SUCCESS(f'Backup copied to {copy_dir}.'))
 
     def _copy_database(self, dest_path):
         """Copy the live SQLite database safely while the site may be in use."""

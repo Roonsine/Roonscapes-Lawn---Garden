@@ -957,6 +957,7 @@ class BackupCommandTests(TestCase):
 
         self.override = override_settings(
             BACKUP_DIR=str(self.backup_dir),
+            BACKUP_COPY_DIR="",
             BACKUP_KEEP=2,
             MEDIA_ROOT=str(self.media_root),
             BASE_DIR=self.temp_dir,
@@ -1001,3 +1002,43 @@ class BackupCommandTests(TestCase):
 
         with self.assertRaises(CommandError):
             call_command("backup", target=str(blocker / "sub"), stdout=StringIO())
+
+    @patch("business_manager.management.commands.backup.os.path.ismount", return_value=True)
+    def test_backup_is_copied_to_the_pc_folder(self, ismount):
+        pc_dir = self.temp_dir / "pc-backups"
+        pc_dir.mkdir()
+        for name in ("2020-01-01-000000", "2020-01-02-000000"):
+            (pc_dir / f"roonscapes-backup-{name}.zip").write_bytes(b"old")
+
+        out = StringIO()
+        with self.settings(BACKUP_COPY_DIR=str(pc_dir)):
+            call_command("backup", stdout=out, stderr=StringIO())
+
+        local_zip = self.zips()[0]
+        copies = sorted(pc_dir.glob("roonscapes-backup-*.zip"))
+        self.assertEqual(len(copies), 2)
+        self.assertEqual(copies[-1].name, local_zip.name)
+        self.assertEqual(copies[-1].read_bytes(), local_zip.read_bytes())
+        self.assertNotIn("roonscapes-backup-2020-01-01-000000.zip", [p.name for p in copies])
+        self.assertIn("Backup copied to", out.getvalue())
+
+    @patch("business_manager.management.commands.backup.os.path.ismount", return_value=False)
+    def test_copy_is_skipped_when_pc_folder_is_not_mounted(self, ismount):
+        pc_dir = self.temp_dir / "pc-backups"
+        pc_dir.mkdir()
+
+        err = StringIO()
+        with self.settings(BACKUP_COPY_DIR=str(pc_dir)):
+            call_command("backup", stdout=StringIO(), stderr=err)
+
+        self.assertIn("not mounted", err.getvalue())
+        self.assertEqual(list(pc_dir.glob("*.zip")), [])
+        self.assertEqual(len(self.zips()), 1)
+
+    def test_copy_is_skipped_when_pc_folder_is_missing(self):
+        err = StringIO()
+        with self.settings(BACKUP_COPY_DIR=str(self.temp_dir / "missing")):
+            call_command("backup", stdout=StringIO(), stderr=err)
+
+        self.assertIn("not available", err.getvalue())
+        self.assertEqual(len(self.zips()), 1)
