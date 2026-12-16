@@ -14,6 +14,7 @@ from pathlib import Path
 import os
 import environ
 from django.templatetags.static import static
+from django.urls import reverse_lazy
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -63,6 +64,74 @@ INSTALLED_APPS = [
 UNFOLD = {
     "DASHBOARD_CALLBACK": "business_manager.admin.dashboard_callback",
     "STYLES": [lambda request: static("business_manager/admin_extra.css")],
+    "SIDEBAR": {
+        "show_search": True,
+        "navigation": [
+            {
+                "title": "Overview",
+                "items": [
+                    {"title": "Dashboard", "link": reverse_lazy("admin:index"), "icon": "dashboard"},
+                    {"title": "Schedule", "link": reverse_lazy("admin:business_manager_quote_schedule"), "icon": "calendar_month"},
+                ],
+            },
+            {
+                "title": "Work",
+                "items": [
+                    {"title": "Quotes", "link": reverse_lazy("admin:business_manager_quote_changelist"), "icon": "request_quote"},
+                    {"title": "Customers", "link": reverse_lazy("admin:business_manager_customer_changelist"), "icon": "group"},
+                    {"title": "Properties", "link": reverse_lazy("admin:business_manager_property_changelist"), "icon": "home"},
+                ],
+            },
+            {
+                "title": "Money",
+                "items": [
+                    {"title": "Invoices", "link": reverse_lazy("admin:business_manager_invoice_changelist"), "icon": "receipt_long"},
+                    {"title": "Income & Expenses", "link": reverse_lazy("admin:business_manager_transaction_changelist"), "icon": "payments"},
+                ],
+            },
+            {
+                "title": "Website",
+                "items": [
+                    {
+                        "title": "Website content",
+                        "link": reverse_lazy("admin:public_site_websitecontent_changelist"),
+                        "icon": "web",
+                        "permission": lambda request: request.user.is_superuser,
+                    },
+                    {
+                        "title": "Gallery photos",
+                        "link": reverse_lazy("admin:public_site_galleryphoto_changelist"),
+                        "icon": "photo_library",
+                        "permission": lambda request: request.user.is_superuser,
+                    },
+                ],
+            },
+            {
+                "title": "Settings",
+                "separator": True,
+                "items": [
+                    {
+                        "title": "Business profile",
+                        "link": reverse_lazy("admin:business_manager_businessprofile_changelist"),
+                        "icon": "store",
+                        "permission": lambda request: request.user.is_superuser,
+                    },
+                    {
+                        "title": "Users",
+                        "link": reverse_lazy("admin:auth_user_changelist"),
+                        "icon": "manage_accounts",
+                        "permission": lambda request: request.user.is_superuser,
+                    },
+                    {
+                        "title": "Groups",
+                        "link": reverse_lazy("admin:auth_group_changelist"),
+                        "icon": "group_work",
+                        "permission": lambda request: request.user.is_superuser,
+                    },
+                ],
+            },
+        ],
+    },
 }
 
 
@@ -168,7 +237,7 @@ STATIC_ROOT = BASE_DIR / 'static_root'
 STATICFILES_DIRS = [
     os.path.join(BASE_DIR, 'static')
 ]
-MEDIA_URL = 'media/'
+MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
 TESSERACT_CMD = env.str('TESSERACT_CMD', default='')
 # Default primary key field type

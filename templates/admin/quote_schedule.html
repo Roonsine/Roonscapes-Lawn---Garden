@@ -38,7 +38,12 @@
                         </td>
                         <td class="px-5 py-3">{{ job.property.label|default:"—" }}</td>
                         <td class="px-5 py-3">{{ job.service_type }}</td>
-                        <td class="px-5 py-3">{{ job.get_status_display }}</td>
+                        <td class="px-5 py-3 whitespace-nowrap">
+                            <span class="font-semibold {% if job.job_status == 'done' %}text-emerald-300{% elif job.job_status == 'cancelled' or job.job_status == 'no_show' %}text-red-300{% else %}text-slate-100{% endif %}">{{ job.get_job_status_display }}</span>
+                            {% if job.service_frequency != 'one_off' %}
+                            <span class="ml-2 text-xs text-slate-400">{{ job.get_service_frequency_display }}</span>
+                            {% endif %}
+                        </td>
                     </tr>
                     {% endfor %}
                 </tbody>

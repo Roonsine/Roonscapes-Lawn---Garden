@@ -5,7 +5,7 @@ from django.contrib import admin
 from django.contrib import messages
 from django.http import FileResponse, HttpResponseNotAllowed, HttpResponseNotFound, JsonResponse
 from django.db.models import Sum
-from django.shortcuts import get_object_or_404, render
+from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import path
 from unfold.admin import ModelAdmin, TabularInline
 from django.urls import reverse
@@ -14,7 +14,7 @@ from django.utils.html import format_html
 from django.utils import timezone
 
 # Import your database tables directly from models.py
-from .models import Customer, Property, Quote, Invoice, Transaction
+from .models import BusinessProfile, Customer, Property, Quote, Invoice, Transaction
 from .receipt_ocr import OCRUnavailable, ReceiptOCRError, extract_receipt_image
 
 # ========================================================
@@ -79,6 +79,29 @@ class PropertyInline(TabularInline):
     fields = ('label', 'service_address', 'estimated_square_footage')
 
 
+class BusinessProfileAdmin(ModelAdmin):
+    """The single business profile record."""
+
+    fieldsets = [
+        ('Business details', {'fields': ('business_name', 'email', 'phone', 'address')}),
+        ('Tax', {
+            'fields': ('hst_number', 'tax_rate'),
+            'description': 'Leave the HST number blank and the rate at 0 if you do not charge HST.',
+        }),
+        ('Invoice footer', {'fields': ('invoice_footer',)}),
+    ]
+
+    def has_add_permission(self, request):
+        return not BusinessProfile.objects.exists()
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def changelist_view(self, request, extra_context=None):
+        profile = BusinessProfile.load()
+        return redirect(reverse('admin:business_manager_businessprofile_change', args=[profile.pk]))
+
+
 class CustomerAdmin(ModelAdmin):
     list_display = ('name', 'email', 'phone', 'billing_address', 'property_count', 'created_at')
     search_fields = ('name', 'email', 'phone', 'billing_address', 'properties__service_address')
@@ -89,6 +112,18 @@ class CustomerAdmin(ModelAdmin):
     def property_count(self, obj):
         return obj.properties.count()
 
+    def has_delete_permission(self, request, obj=None):
+        """A customer with an emailed bill stays, because the bill and its number must stay."""
+        if obj is not None and obj.invoices.filter(pdf_emailed=True).exists():
+            return False
+        return super().has_delete_permission(request, obj)
+
+    def get_deleted_objects(self, objs, request):
+        deleted_objects, model_count, perms_needed, protected = super().get_deleted_objects(objs, request)
+        if any(obj.invoices.filter(pdf_emailed=True).exists() for obj in objs):
+            perms_needed.add('customers with an invoice that was emailed to them')
+        return deleted_objects, model_count, perms_needed, protected
+
 
 class PropertyAdmin(ModelAdmin):
     list_display = ('label', 'customer', 'service_address', 'estimated_square_footage', 'created_at')
@@ -98,7 +133,7 @@ class PropertyAdmin(ModelAdmin):
 
 
 class QuoteAdmin(CustomerAddressMixin, ModelAdmin):
-    list_display = ('id', 'customer', 'property', 'service_type', 'estimated_square_footage', 'estimated_total', 'status', 'requested_date', 'requested_time_window', 'scheduled_start', 'created_at')
+    list_display = ('id', 'customer', 'property', 'service_type', 'estimated_total', 'status', 'job_status', 'requested_date', 'requested_time_window', 'scheduled_start', 'scheduled_end')
     list_filter = ('status', 'service_type', 'property', 'requested_date', 'requested_time_window', 'scheduled_start', 'created_at')
     search_fields = ('customer__name', 'customer__email', 'customer__billing_address', 'property__label', 'property__service_address', 'service_type')
     ordering = ('-created_at',)
@@ -112,6 +147,10 @@ class QuoteAdmin(CustomerAddressMixin, ModelAdmin):
         ('Scheduling', {
             'fields': ('scheduled_start', 'scheduled_end', 'schedule_clashes'),
             'description': 'Set the day, the start time and the end time you will do the work.',
+        }),
+        ('Job', {
+            'fields': ('job_status', 'completed_at', 'job_notes', 'service_frequency', 'repeat_until'),
+            'description': 'Fill this in after the visit. A repeating job books its next visit when you set it to Done.',
         }),
         ('System Timestamps', {'fields': ('created_at',), 'classes': ('collapse',)}),
     ]
@@ -178,11 +217,25 @@ class QuoteAdmin(CustomerAddressMixin, ModelAdmin):
         return JsonResponse({'clashes': payload})
 
     def save_model(self, request, obj, form, change):
+        previous_job_status = None
+        if change and obj.pk:
+            previous_job_status = (
+                Quote.objects.filter(pk=obj.pk).values_list('job_status', flat=True).first()
+            )
         super().save_model(request, obj, form, change)
         clashes = Quote.schedule_clashes(obj.scheduled_start, obj.scheduled_end, exclude_id=obj.pk)
         if clashes:
             names = ', '.join(f'#{quote.id} {quote.customer.name}' for quote in clashes)
             self.message_user(request, f'This booking overlaps: {names}.', messages.WARNING)
+        if obj.job_status == 'done' and previous_job_status != 'done':
+            next_visit = obj.book_next_visit()
+            if next_visit is not None:
+                day = timezone.localtime(next_visit.scheduled_start).strftime('%b %d, %Y at %I:%M %p')
+                self.message_user(
+                    request,
+                    f'Next visit booked: quote #{next_visit.id} on {day}.',
+                    messages.SUCCESS,
+                )
 
     def schedule_view(self, request):
         """Show the booked work for the next 30 days and mark jobs that overlap."""
@@ -204,8 +257,9 @@ class QuoteAdmin(CustomerAddressMixin, ModelAdmin):
         days = []
         for day in sorted(jobs_by_day):
             jobs = sorted(jobs_by_day[day], key=lambda job: job.scheduled_start)
-            for job in jobs:
-                clashes = [other for other in jobs if other.id != job.id and jobs_overlap(job, other)]
+            active_jobs = [job for job in jobs if job.job_status not in ('cancelled', 'no_show')]
+            for job in active_jobs:
+                clashes = [other for other in active_jobs if other.id != job.id and jobs_overlap(job, other)]
                 job.clash_text = ', '.join(f'#{other.id}' for other in clashes)
             days.append({'date': day, 'jobs': jobs})
 
@@ -230,12 +284,14 @@ class QuoteAdmin(CustomerAddressMixin, ModelAdmin):
         pending_quotes = queryset.filter(status='pending')
         converted_count = 0
 
+        profile = BusinessProfile.load()
         for quote in pending_quotes:
             Invoice.objects.create(
                 customer=quote.customer,
                 originating_quote=quote,
                 due_date=datetime.date.today() + datetime.timedelta(days=14),
-                final_amount=quote.estimated_total,
+                subtotal=quote.estimated_total,
+                tax_rate=profile.tax_rate,
                 status='unpaid'
             )
             quote.status = 'converted'
@@ -252,8 +308,13 @@ class InvoiceAdmin(CustomerAddressMixin, ModelAdmin):
     list_display = ('invoice_number', 'customer', 'final_amount', 'status', 'paid_date', 'pdf_generated', 'pdf_emailed', 'download_pdf_button', 'due_date')
     list_filter = ('status', 'pdf_generated', 'pdf_emailed', 'due_date')
     search_fields = ('invoice_number', 'customer__name', 'customer__email', 'customer__billing_address', 'service_address')
-    readonly_fields = ('invoice_number', 'issue_date', 'created_at', 'customer_address')
+    readonly_fields = ('invoice_number', 'issue_date', 'created_at', 'customer_address', 'tax_amount', 'final_amount')
     ordering = ('-issue_date',)
+
+    def get_changeform_initial_data(self, request):
+        initial = super().get_changeform_initial_data(request)
+        initial.setdefault('tax_rate', BusinessProfile.load().tax_rate)
+        return initial
     
     actions = ['email_selected_invoices']
 
@@ -296,7 +357,10 @@ class InvoiceAdmin(CustomerAddressMixin, ModelAdmin):
             'fields': ('billing_address', 'service_address'),
             'description': 'Filled from the customer when empty. Edit them to change this bill only.',
         }),
-        ('Financial Terms', {'fields': ('final_amount', 'status', 'paid_date', 'due_date')}),
+        ('Financial Terms', {
+            'fields': ('subtotal', 'tax_rate', 'tax_amount', 'final_amount', 'status', 'paid_date', 'due_date'),
+            'description': 'Enter the price before tax in Subtotal. The HST and the total are worked out when you save.',
+        }),
         ('System Timestamps', {'fields': ('issue_date', 'created_at'), 'classes': ('collapse',)}),
     ]
 
@@ -425,6 +489,7 @@ try:
 except admin.sites.NotRegistered:
     pass
 
+admin.site.register(BusinessProfile, BusinessProfileAdmin)
 admin.site.register(Customer, CustomerAdmin)
 admin.site.register(Property, PropertyAdmin)
 admin.site.register(Quote, QuoteAdmin)
@@ -457,22 +522,30 @@ def dashboard_callback(request, context):
     monthly_net = monthly_income - monthly_expenses
 
     # 3. CRITICAL INTERNALS CONNECT: Map these directly into a dictionary loop list for your index template
+    pending_quotes_url = reverse('admin:business_manager_quote_changelist') + '?status__exact=pending'
+    unpaid_invoices_url = reverse('admin:business_manager_invoice_changelist') + '?status__exact=unpaid'
+    income_url = reverse('admin:business_manager_transaction_changelist') + '?transaction_type__exact=income'
+    expenses_url = reverse('admin:business_manager_transaction_changelist') + '?transaction_type__exact=expense'
+
     context.update({
         "kpi_metrics": [
             {
                 "title": "Pending Quote Requests",
                 "metric": pending_quotes_count,
                 "description": "Incoming client estimates requiring manual review.",
+                "url": pending_quotes_url,
             },
             {
                 "title": "Outstanding Invoices",
                 "metric": unpaid_invoices_count,
                 "description": "Active bills currently waiting on client payment clearance.",
+                "url": unpaid_invoices_url,
             },
             {
                 "title": "Unpaid Revenue Pipeline",
                 "metric": unpaid_financials,
                 "description": "Total gross capital currently sitting out in the field.",
+                "url": unpaid_invoices_url,
             },
         ]
         + [
@@ -480,16 +553,19 @@ def dashboard_callback(request, context):
                 "title": "Income This Month",
                 "metric": f"${monthly_income:,.2f}",
                 "description": "Payments and other income recorded this month.",
+                "url": income_url,
             },
             {
                 "title": "Expenses This Month",
                 "metric": f"${monthly_expenses:,.2f}",
                 "description": "Business expenses recorded this month.",
+                "url": expenses_url,
             },
             {
                 "title": "Net This Month",
                 "metric": f"${monthly_net:,.2f}",
                 "description": "Recorded income minus recorded expenses this month.",
+                "url": reverse('admin:business_manager_transaction_changelist'),
             },
         ],
         "recent_transactions": Transaction.objects.all()[:5],

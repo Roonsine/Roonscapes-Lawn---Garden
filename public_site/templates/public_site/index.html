@@ -4,13 +4,13 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Roonscapes Lawn & Garden</title>
+    <title>{{ profile.business_name }}</title>
     <link rel="stylesheet" href="{% static 'public_site/styles.css' %}">
 </head>
 <body>
     <header>
         <div class="container">
-            <h1 class="logo">Roonscapes</h1>
+            <h1 class="logo">{{ profile.business_name }}</h1>
             <nav>
                 <ul>
                     <li><a href="#home">Home</a></li>
@@ -23,57 +23,67 @@
     </header>
 
 
-    <section id="home" class="hero">
+    <section id="home" class="hero"{% if content.hero_image %} style="background-image: linear-gradient(rgba(46, 111, 64, 0.45), rgba(43, 58, 43, 0.72)), url('{{ content.hero_image.url }}');"{% endif %}>
         <div class="hero-content">
-            <h2>Professional Lawn Care & Landscaping</h2>
-            <p>From precision mowing to beautiful garden transformations, we keep your property looking its best.</p>
-            <a href="#contact" class="btn">Get a Free Estimate</a>
+            <h2>{{ content.hero_title }}</h2>
+            <p>{{ content.hero_subtitle }}</p>
+            <a href="#contact" class="btn">{{ content.hero_button_text }}</a>
         </div>
     </section>
 
     <section id="services">
         <div class="container">
-            <h2 class="section-title">Our Services</h2>
+            <h2 class="section-title">{{ content.services_title }}</h2>
             <div class="services-grid">
                 <div class="service-card">
-                    <h3>Lawn Maintenance</h3>
-                    <p>Scheduled mowing, trimming, edging, and bagger cleaning to keep your turf lush, healthy, and sharp.</p>
+                    <h3>{{ content.service_1_title }}</h3>
+                    <p>{{ content.service_1_text }}</p>
                 </div>
                 <div class="service-card">
-                    <h3>Landscaping Design</h3>
-                    <p>Enhancing your curb appeal with perennial planting, mulch installation, and custom garden bed cleanups.</p>
+                    <h3>{{ content.service_2_title }}</h3>
+                    <p>{{ content.service_2_text }}</p>
                 </div>
                 <div class="service-card">
-                    <h3>Property Cleanups</h3>
-                    <p>Seasonal leaf removal, brush clearing, and detailing to maintain a manicured landscape year-round.</p>
+                    <h3>{{ content.service_3_title }}</h3>
+                    <p>{{ content.service_3_text }}</p>
                 </div>
             </div>
         </div>
     </section>
 
+    {% if content.about_text %}
+    <section id="about">
+        <div class="container">
+            <h2 class="section-title">{{ content.about_title }}</h2>
+            <p class="about-text">{{ content.about_text }}</p>
+        </div>
+    </section>
+    {% endif %}
+
     <section id="gallery">
         <div class="container">
-            <h2 class="section-title">Our Gallery</h2>
+            <h2 class="section-title">{{ content.gallery_title }}</h2>
+            {% if photos %}
             <div class="gallery-grid">
-                <div class="gallery-item" onclick="openLightbox('Lawn Mowing')">
-                    <div class="placeholder-img">Lawn Maintenance Project</div>
-                </div>
-                <div class="gallery-item" onclick="openLightbox('Garden Landscaping')">
-                    <div class="placeholder-img">Perennial Garden Design</div>
-                </div>
-                <div class="gallery-item" onclick="openLightbox('Property Cleanup')">
-                    <div class="placeholder-img">Seasonal Cleanup Service</div>
-                </div>
+                {% for photo in photos %}
+                <button type="button" class="gallery-item" data-src="{{ photo.image.url }}" data-caption="{{ photo.caption }}" aria-label="View photo{% if photo.caption %}: {{ photo.caption }}{% endif %}">
+                    <img src="{{ photo.image.url }}" alt="{{ photo.caption|default:'Roonscapes work photo' }}" loading="lazy">
+                    {% if photo.caption %}<span class="gallery-caption">{{ photo.caption }}</span>{% endif %}
+                </button>
+                {% endfor %}
             </div>
+            {% else %}
+            <p class="gallery-empty">Photos of our work are coming soon.</p>
+            {% endif %}
         </div>
     </section>
 <section id="contact" class="quote-section">
     <div class="container">
         <div class="quote-card">
             <div class="quote-heading">
-                <p class="quote-kicker">Roonscapes Lawn &amp; Garden</p>
-                <h2>Request an Instant Quote</h2>
-                <p>Share a few details about your property and the service you need. We’ll follow up about your estimate.</p>
+                <p class="quote-kicker">{{ profile.business_name }}</p>
+                <h2>{{ content.quote_title }}</h2>
+                <p>{{ content.quote_text }}</p>
             </div>
 
             {% if messages %}
@@ -296,17 +306,72 @@
     edgingCheckbox.addEventListener('change', updateFormFieldsAndCalculate);
     hoursInput.addEventListener('input', updateFormFieldsAndCalculate);
     updateFormFieldsAndCalculate();
+
+    // Gallery photo pop-up.
+    const lightbox = document.getElementById('lightbox');
+    const lightboxImage = document.getElementById('lightbox-image');
+    const lightboxCaption = document.getElementById('lightbox-caption');
+    const lightboxClose = document.querySelector('.close-btn');
+
+    function openLightbox(src, caption) {
+        if (!src) {
+            return;
+        }
+        lightboxImage.src = src;
+        lightboxImage.alt = caption || 'Roonscapes work photo';
+        lightboxCaption.textContent = caption || '';
+        lightboxCaption.hidden = !caption;
+        lightbox.classList.add('open');
+    }
+
+    function closeLightbox() {
+        lightbox.classList.remove('open');
+        lightboxImage.src = '';
+    }
+
+    document.querySelectorAll('.gallery-item[data-src]').forEach(function (item) {
+        item.addEventListener('click', function () {
+            openLightbox(item.dataset.src, item.dataset.caption);
+        });
+    });
+
+    lightbox.addEventListener('click', function (event) {
+        if (event.target === lightbox || event.target === lightboxClose) {
+            closeLightbox();
+        }
+    });
+
+    lightboxClose.addEventListener('keydown', function (event) {
+        if (event.key === 'Enter' || event.key === ' ') {
+            closeLightbox();
+        }
+    });
+
+    document.addEventListener('keydown', function (event) {
+        if (event.key === 'Escape') {
+            closeLightbox();
+        }
+    });
 </script>
 
 
-<!-- Place your existing Roonscapes footer down here -->
     <footer>
-        <p>&copy; 2026 Roonscapes Lawn & Garden. All rights reserved.</p>
+        <p>&copy; {% now "Y" %} {{ profile.business_name }}. All rights reserved.</p>
+        {% if profile.phone or profile.email %}
+        <p class="footer-contact">
+            {% if profile.phone %}<a href="tel:{{ profile.phone }}">{{ profile.phone }}</a>{% endif %}
+            {% if profile.phone and profile.email %}<span> &middot; </span>{% endif %}
+            {% if profile.email %}<a href="mailto:{{ profile.email }}">{{ profile.email }}</a>{% endif %}
+        </p>
+        {% endif %}
     </footer>
 
-    <div id="lightbox" class="lightbox" onclick="closeLightbox()">
-        <span class="close-btn">&times;</span>
-        <div id="lightbox-content" class="lightbox-content"></div>
+    <div id="lightbox" class="lightbox" role="dialog" aria-modal="true" aria-label="Photo viewer">
+        <span class="close-btn" role="button" tabindex="0" aria-label="Close photo">&times;</span>
+        <div class="lightbox-content">
+            <img id="lightbox-image" src="" alt="">
+            <p id="lightbox-caption"></p>
+        </div>
     </div>
 
 </body>

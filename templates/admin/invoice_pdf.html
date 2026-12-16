@@ -111,8 +111,18 @@
         <table style="width: 100%; border-collapse: collapse; margin-bottom: 20px;">
             <tr>
                 <td class="company-header">
-                    <div class="company-title">Roonscapes Lawn & Garden</div>
-                    <div class="company-subtitle">Professional Property Maintenance &bull; Chatham-Kent, ON</div>
+                    <div class="company-title">{{ profile.business_name|default:"Roonscapes Lawn &amp; Garden" }}</div>
+                    <div class="company-subtitle">
+                        {% if profile.address %}{{ profile.address|linebreaksbr }}{% else %}Professional Property Maintenance &bull; Chatham-Kent, ON{% endif %}
+                    </div>
+                    {% if profile.phone or profile.email %}
+                    <div class="company-subtitle">
+                        {% if profile.phone %}{{ profile.phone }}{% endif %}{% if profile.phone and profile.email %} &bull; {% endif %}{% if profile.email %}{{ profile.email }}{% endif %}
+                    </div>
+                    {% endif %}
+                    {% if profile.hst_number %}
+                    <div class="company-subtitle">HST #: {{ profile.hst_number }}</div>
+                    {% endif %}
                 </td>
             </tr>
         </table>
@@ -166,15 +176,21 @@
                 <tr>
                     <td><strong>Groundskeeping Service</strong></td>
                     <td class="text-right" style="color: #64748b;">Flat Rate</td>
-                    <td class="text-right" style="font-weight: bold;">${{ invoice.final_amount|floatformat:2 }}</td>
+                    <td class="text-right" style="font-weight: bold;">${{ invoice.subtotal|floatformat:2 }}</td>
                 </tr>
                 {% endfor %}
 
                 <!-- Summary Row Blocs -->
                 <tr>
                     <td colspan="2" class="text-right bg-summary">Subtotal:</td>
-                    <td class="text-right bg-summary">${{ subtotal|floatformat:2 }}</td>
+                    <td class="text-right bg-summary">${{ invoice.subtotal|default_if_none:subtotal|floatformat:2 }}</td>
                 </tr>
+                {% if invoice.tax_amount %}
+                <tr>
+                    <td colspan="2" class="text-right bg-summary">HST ({{ invoice.tax_rate|floatformat:"-2" }}%):</td>
+                    <td class="text-right bg-summary">${{ invoice.tax_amount|floatformat:2 }}</td>
+                </tr>
+                {% endif %}
                 <tr>
                     <td colspan="2" class="text-right final-total">Total Balance Due (CAD):</td>
                     <td class="text-right final-total">${{ invoice.final_amount|floatformat:2 }}</td>
@@ -184,10 +200,14 @@
 
         <!-- 4. Operational Payment Remittance Rules Footer -->
         <div class="sheet-footer">
-            Thank you for your business! Please review the automated ledger details above.<br>
-            <span style="font-weight: bold; color: #334155;">
-                Remit Payment via Interac e-Transfer to: Roonsine@roonscapeslawngarden.com
-            </span>
+            {% if profile.invoice_footer %}
+                {{ profile.invoice_footer|linebreaksbr }}
+            {% else %}
+                Thank you for your business! Please review the automated ledger details above.<br>
+                <span style="font-weight: bold; color: #334155;">
+                    Remit Payment via Interac e-Transfer to: Roonsine@roonscapeslawngarden.com
+                </span>
+            {% endif %}
         </div>
 
     </div>

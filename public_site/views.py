@@ -2,9 +2,11 @@ from django.shortcuts import render, redirect
 from django.contrib import messages
 from django.utils import timezone
 from django.utils.dateparse import parse_date
-from business_manager.models import Customer, Property, Quote
+from business_manager.models import Customer, Property, Quote, BusinessProfile
 from decimal import Decimal
 import math
+
+from .models import GalleryPhoto, WebsiteContent
 
 def whole_number(raw):
     """Return the whole number in raw, or None when the text is not a whole number."""
@@ -14,6 +16,18 @@ def whole_number(raw):
     if not text.lstrip('+').isdigit():
         return None
     return int(text)
+
+
+def page_context(form=None):
+    """Return the editable website content for the customer page."""
+    context = {
+        'content': WebsiteContent.load(),
+        'photos': GalleryPhoto.objects.filter(is_published=True),
+        'profile': BusinessProfile.load(),
+    }
+    if form is not None:
+        context['form'] = form
+    return context
 
 
 # Create your views here.
@@ -36,7 +50,7 @@ def home_page(request):
         # The service address is required, so a quote always says where the work happens.
         if not service_address:
             messages.error(request, 'Please add the address where the work happens.')
-            return render(request, 'public_site/index.html', {'form': request.POST})
+            return render(request, 'public_site/index.html', page_context(request.POST))
 
         # A bill needs an address. The checkbox copies the service address.
         if not billing_address:
@@ -44,15 +58,15 @@ def home_page(request):
                 request,
                 'Please add the billing address, or tick the box if it is the same as the service address.',
             )
-            return render(request, 'public_site/index.html', {'form': request.POST})
+            return render(request, 'public_site/index.html', page_context(request.POST))
 
         # The requested date is required, so the customer books a day for the work.
         if requested_date is None:
             messages.error(request, 'Please choose the day you would like the work done.')
-            return render(request, 'public_site/index.html', {'form': request.POST})
+            return render(request, 'public_site/index.html', page_context(request.POST))
         if requested_date < timezone.localdate():
             messages.error(request, 'Please choose today or a later date.')
-            return render(request, 'public_site/index.html', {'form': request.POST})
+            return render(request, 'public_site/index.html', page_context(request.POST))
 
         service_type = request.POST.get('service_type', 'Lawn Maintenance')
         include_edging = request.POST.get('include_edging') == 'yes'
@@ -62,18 +76,18 @@ def home_page(request):
         sq_ft = whole_number(request.POST.get('sq_ft'))
         if sq_ft is None:
             messages.error(request, 'Please enter the lawn size as a whole number, for example 2000.')
-            return render(request, 'public_site/index.html', {'form': request.POST})
+            return render(request, 'public_site/index.html', page_context(request.POST))
         if not 0 <= sq_ft <= 1000000:
             messages.error(request, 'Please enter a lawn size between 0 and 1,000,000 square feet.')
-            return render(request, 'public_site/index.html', {'form': request.POST})
+            return render(request, 'public_site/index.html', page_context(request.POST))
 
         weeding_hours = whole_number(request.POST.get('weeding_hours'))
         if weeding_hours is None:
             messages.error(request, 'Please enter the maintenance time as a whole number of hours.')
-            return render(request, 'public_site/index.html', {'form': request.POST})
+            return render(request, 'public_site/index.html', page_context(request.POST))
         if not 0 <= weeding_hours <= 100:
             messages.error(request, 'Please enter between 0 and 100 maintenance hours.')
-            return render(request, 'public_site/index.html', {'form': request.POST})
+            return render(request, 'public_site/index.html', page_context(request.POST))
 
 
         # 2. Get or create the customer profile using their email as a unique identifier.
@@ -150,4 +164,4 @@ def home_page(request):
             f"Your estimate is ${calculated_total:,.2f}.",
         )
         return redirect('home')
-    return render(request, 'public_site/index.html')
+    return render(request, 'public_site/index.html', page_context())

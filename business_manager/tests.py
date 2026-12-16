@@ -7,13 +7,17 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import SimpleTestCase
 from django.test import TestCase
 from django.contrib.auth import get_user_model
+from django.db.models import ProtectedError
 from django.urls import reverse
 from django.utils import timezone
 from PIL import Image
+from django.template.loader import render_to_string
 from .models import (
+    BusinessProfile,
     Customer,
     Invoice,
     InvoiceNumberSequence,
+    Property,
     Quote,
     ReleasedInvoiceNumber,
     Transaction,
@@ -78,8 +82,8 @@ class AdminDashboardTests(TestCase):
         invoice.save()
         self.assertEqual(Transaction.objects.filter(source_invoice=invoice).count(), 1)
 
-        invoice.final_amount = "47.50"
-        invoice.save(update_fields=["final_amount"])
+        invoice.subtotal = Decimal("47.50")
+        invoice.save(update_fields=["subtotal"])
         invoice_income.refresh_from_db()
         self.assertEqual(invoice_income.amount, Decimal("47.50"))
 
@@ -99,6 +103,38 @@ class AdminDashboardTests(TestCase):
         self.assertContains(response, 'id="read-receipt-button"', count=1)
         self.assertContains(response, 'id="receipt-ocr-status"', count=1)
         self.assertContains(response, "business_manager/admin_extra.css")
+
+    def test_dashboard_cards_link_to_filtered_lists(self):
+        response = self.client.get(reverse("admin:index"))
+
+        metrics = {item["title"]: item for item in response.context["kpi_metrics"]}
+        self.assertEqual(
+            metrics["Pending Quote Requests"]["url"],
+            reverse("admin:business_manager_quote_changelist") + "?status__exact=pending",
+        )
+        self.assertEqual(
+            metrics["Outstanding Invoices"]["url"],
+            reverse("admin:business_manager_invoice_changelist") + "?status__exact=unpaid",
+        )
+        self.assertEqual(
+            metrics["Income This Month"]["url"],
+            reverse("admin:business_manager_transaction_changelist") + "?transaction_type__exact=income",
+        )
+        self.assertContains(
+            response,
+            reverse("admin:business_manager_quote_changelist") + "?status__exact=pending",
+        )
+        self.assertContains(
+            response,
+            reverse("admin:business_manager_invoice_changelist") + "?status__exact=unpaid",
+        )
+
+    def test_admin_menu_has_schedule_and_business_profile_links(self):
+        response = self.client.get(reverse("admin:index"))
+
+        self.assertContains(response, reverse("admin:business_manager_quote_schedule"))
+        self.assertContains(response, reverse("admin:business_manager_businessprofile_changelist"))
+        self.assertContains(response, reverse("admin:auth_user_changelist"))
 
     @patch("business_manager.admin.extract_receipt_image")
     def test_receipt_ocr_admin_endpoint_returns_suggestions(self, extract_receipt_image):
@@ -429,6 +465,69 @@ class EmailedInvoiceDeleteTests(TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertFalse(Invoice.objects.filter(pk=self.draft.pk).exists())
 
+    def test_customer_with_an_emailed_invoice_cannot_be_deleted(self):
+        customer = self.sent.customer
+
+        response = self.client.get(
+            reverse("admin:business_manager_customer_delete", args=[customer.pk])
+        )
+        self.assertEqual(response.status_code, 403)
+
+        response = self.client.post(
+            reverse("admin:business_manager_customer_delete", args=[customer.pk]),
+            {"post": "yes"},
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertTrue(Customer.objects.filter(pk=customer.pk).exists())
+        self.assertTrue(Invoice.objects.filter(pk=self.sent.pk).exists())
+
+    def test_customer_with_an_emailed_invoice_has_no_delete_link(self):
+        customer = self.sent.customer
+
+        response = self.client.get(
+            reverse("admin:business_manager_customer_change", args=[customer.pk])
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(
+            response, reverse("admin:business_manager_customer_delete", args=[customer.pk])
+        )
+
+    def test_bulk_delete_of_a_customer_with_an_emailed_invoice_is_blocked(self):
+        customer = self.sent.customer
+
+        response = self.client.post(
+            reverse("admin:business_manager_customer_changelist"),
+            {"action": "delete_selected", "_selected_action": [customer.pk], "post": "yes"},
+        )
+
+        self.assertEqual(response.status_code, 403)
+        self.assertTrue(Customer.objects.filter(pk=customer.pk).exists())
+        self.assertEqual(Invoice.objects.count(), 2)
+
+    def test_customer_delete_raises_outside_the_admin(self):
+        with self.assertRaises(ProtectedError):
+            self.sent.customer.delete()
+
+        self.assertTrue(Customer.objects.filter(pk=self.sent.customer.pk).exists())
+
+    def test_customer_with_only_unsent_invoices_can_be_deleted(self):
+        customer = Customer.objects.create(name="Draft Client", email="draft@example.com")
+        draft = Invoice.objects.create(
+            customer=customer,
+            due_date=timezone.localdate(),
+            final_amount="15.00",
+        )
+
+        response = self.client.post(
+            reverse("admin:business_manager_customer_delete", args=[customer.pk]),
+            {"post": "yes"},
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(Customer.objects.filter(pk=customer.pk).exists())
+        self.assertFalse(Invoice.objects.filter(pk=draft.pk).exists())
+
     def test_bulk_delete_is_blocked_when_an_emailed_invoice_is_selected(self):
         response = self.client.post(
             reverse("admin:business_manager_invoice_changelist"),
@@ -441,6 +540,307 @@ class EmailedInvoiceDeleteTests(TestCase):
 
         self.assertEqual(response.status_code, 403)
         self.assertEqual(Invoice.objects.count(), 2)
+
+
+class BusinessProfileTests(TestCase):
+    def setUp(self):
+        user_model = get_user_model()
+        self.user = user_model.objects.create_superuser(
+            username="admin",
+            email="admin@example.com",
+            password="test-password",
+        )
+        self.client.force_login(self.user)
+        self.customer = Customer.objects.create(
+            name="Profile Client",
+            email="profile@example.com",
+            billing_address="1 Main St",
+        )
+
+    def profile_url(self, profile):
+        return reverse("admin:business_manager_businessprofile_change", args=[profile.pk])
+
+    def test_profile_list_opens_the_one_profile(self):
+        profile = BusinessProfile.load()
+
+        response = self.client.get(reverse("admin:business_manager_businessprofile_changelist"))
+
+        self.assertRedirects(response, self.profile_url(profile))
+
+    def test_there_is_no_second_profile(self):
+        BusinessProfile.load()
+
+        response = self.client.get(reverse("admin:business_manager_businessprofile_add"))
+
+        self.assertEqual(response.status_code, 403)
+
+    def test_profile_saves_without_an_hst_number(self):
+        profile = BusinessProfile.load()
+
+        response = self.client.post(
+            self.profile_url(profile),
+            {
+                "business_name": "Roonscapes Lawn & Garden",
+                "email": "hello@roonscapes.ca",
+                "phone": "519-555-0100",
+                "address": "12 King St\nChatham, ON",
+                "hst_number": "",
+                "tax_rate": "0",
+                "invoice_footer": "",
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        profile.refresh_from_db()
+        self.assertEqual(profile.hst_number, "")
+        self.assertEqual(profile.tax_rate, Decimal("0"))
+        self.assertEqual(profile.address, "12 King St\nChatham, ON")
+        self.assertEqual(profile.phone, "519-555-0100")
+
+    def test_invoice_pdf_shows_the_profile_and_no_hst_when_blank(self):
+        profile = BusinessProfile.load()
+        profile.business_name = "Roonscapes Lawn & Garden"
+        profile.address = "12 King St, Chatham, ON"
+        profile.phone = "519-555-0100"
+        profile.email = "hello@roonscapes.ca"
+        profile.hst_number = ""
+        profile.save()
+        invoice = Invoice.objects.create(
+            customer=self.customer,
+            due_date=timezone.localdate(),
+            final_amount="100.00",
+        )
+
+        html = render_to_string(
+            "admin/invoice_pdf.html",
+            {"invoice": invoice, "profile": profile, "line_items": [], "subtotal": invoice.subtotal},
+        )
+
+        self.assertIn("Roonscapes Lawn &amp; Garden", html)
+        self.assertIn("12 King St, Chatham, ON", html)
+        self.assertIn("519-555-0100", html)
+        self.assertIn("hello@roonscapes.ca", html)
+        self.assertNotIn("HST #", html)
+        self.assertNotIn("HST (", html)
+
+    def test_invoice_pdf_shows_hst_when_the_profile_has_a_number(self):
+        profile = BusinessProfile.load()
+        profile.hst_number = "123456789 RT0001"
+        profile.tax_rate = Decimal("13.00")
+        profile.save()
+        invoice = Invoice.objects.create(
+            customer=self.customer,
+            due_date=timezone.localdate(),
+            subtotal=Decimal("100.00"),
+            tax_rate=profile.tax_rate,
+        )
+
+        html = render_to_string(
+            "admin/invoice_pdf.html",
+            {"invoice": invoice, "profile": profile, "line_items": [], "subtotal": invoice.subtotal},
+        )
+
+        self.assertIn("HST #: 123456789 RT0001", html)
+        self.assertIn("HST (13%)", html)
+        self.assertIn("$13.00", html)
+        self.assertIn("$113.00", html)
+
+    def test_invoice_pdf_uses_the_custom_footer(self):
+        profile = BusinessProfile.load()
+        profile.invoice_footer = "Pay by cash or e-transfer."
+        profile.save()
+        invoice = Invoice.objects.create(
+            customer=self.customer,
+            due_date=timezone.localdate(),
+            final_amount="50.00",
+        )
+
+        html = render_to_string(
+            "admin/invoice_pdf.html",
+            {"invoice": invoice, "profile": profile, "line_items": [], "subtotal": invoice.subtotal},
+        )
+
+        self.assertIn("Pay by cash or e-transfer.", html)
+        self.assertNotIn("Roonsine@roonscapeslawngarden.com", html)
+
+
+class InvoiceTaxTests(TestCase):
+    def setUp(self):
+        self.customer = Customer.objects.create(name="Tax Client", email="tax@example.com")
+
+    def make(self, **kwargs):
+        return Invoice.objects.create(
+            customer=self.customer,
+            due_date=timezone.localdate(),
+            **kwargs,
+        )
+
+    def test_no_tax_by_default(self):
+        invoice = self.make(final_amount="100.00")
+
+        self.assertEqual(invoice.subtotal, Decimal("100.00"))
+        self.assertEqual(invoice.tax_rate, Decimal("0.00"))
+        self.assertEqual(invoice.tax_amount, Decimal("0.00"))
+        self.assertEqual(invoice.final_amount, Decimal("100.00"))
+
+    def test_tax_is_added_to_the_subtotal(self):
+        invoice = self.make(subtotal=Decimal("100.00"), tax_rate=Decimal("13.00"))
+
+        self.assertEqual(invoice.tax_amount, Decimal("13.00"))
+        self.assertEqual(invoice.final_amount, Decimal("113.00"))
+
+    def test_tax_rounds_to_the_nearest_cent(self):
+        invoice = self.make(subtotal=Decimal("99.99"), tax_rate=Decimal("13.00"))
+
+        self.assertEqual(invoice.tax_amount, Decimal("13.00"))
+        self.assertEqual(invoice.final_amount, Decimal("112.99"))
+
+    def test_changing_the_subtotal_changes_tax_and_total(self):
+        invoice = self.make(subtotal=Decimal("100.00"), tax_rate=Decimal("13.00"))
+
+        invoice.subtotal = Decimal("200.00")
+        invoice.save()
+        invoice.refresh_from_db()
+
+        self.assertEqual(invoice.tax_amount, Decimal("26.00"))
+        self.assertEqual(invoice.final_amount, Decimal("226.00"))
+
+    def test_admin_add_form_starts_with_the_profile_rate(self):
+        profile = BusinessProfile.load()
+        profile.tax_rate = Decimal("13.00")
+        profile.save()
+        user_model = get_user_model()
+        user = user_model.objects.create_superuser(
+            username="admin",
+            email="admin@example.com",
+            password="test-password",
+        )
+        self.client.force_login(user)
+
+        response = self.client.get(reverse("admin:business_manager_invoice_add"))
+
+        self.assertEqual(response.status_code, 200)
+        form = response.context["adminform"].form
+        self.assertEqual(Decimal(str(form["tax_rate"].value())), Decimal("13.00"))
+
+
+class QuoteJobTests(TestCase):
+    def setUp(self):
+        self.customer = Customer.objects.create(name="Job Client", email="job@example.com")
+        self.property = Property.objects.create(
+            customer=self.customer,
+            service_address="9 Oak St",
+            label="Home",
+        )
+        self.start = timezone.make_aware(datetime.datetime(2026, 12, 20, 9, 0))
+
+    def make(self, **kwargs):
+        defaults = {
+            "customer": self.customer,
+            "property": self.property,
+            "service_type": "Basic Cut",
+            "estimated_total": Decimal("50.00"),
+            "scheduled_start": self.start,
+            "scheduled_end": self.start + datetime.timedelta(hours=1),
+        }
+        defaults.update(kwargs)
+        return Quote.objects.create(**defaults)
+
+    def test_marking_done_records_the_completion_time(self):
+        quote = self.make()
+        self.assertIsNone(quote.completed_at)
+
+        quote.job_status = "done"
+        quote.save()
+        quote.refresh_from_db()
+
+        self.assertEqual(quote.job_status, "done")
+        self.assertIsNotNone(quote.completed_at)
+
+    def test_cancelled_and_no_show_jobs_do_not_clash(self):
+        self.make(job_status="cancelled")
+        self.make(
+            scheduled_start=self.start + datetime.timedelta(minutes=30),
+            scheduled_end=self.start + datetime.timedelta(minutes=90),
+            job_status="no_show",
+        )
+
+        clashes = Quote.schedule_clashes(self.start, self.start + datetime.timedelta(hours=1))
+
+        self.assertEqual(list(clashes), [])
+
+    def test_done_weekly_job_books_the_next_visit(self):
+        quote = self.make(service_frequency="weekly")
+        quote.job_status = "done"
+        quote.save()
+
+        next_visit = quote.book_next_visit()
+
+        self.assertIsNotNone(next_visit)
+        self.assertEqual(next_visit.scheduled_start, self.start + datetime.timedelta(days=7))
+        self.assertEqual(next_visit.scheduled_end, self.start + datetime.timedelta(days=7, hours=1))
+        self.assertEqual(next_visit.job_status, "booked")
+        self.assertEqual(next_visit.service_frequency, "weekly")
+        self.assertEqual(next_visit.customer, self.customer)
+        self.assertEqual(next_visit.property, self.property)
+        self.assertEqual(next_visit.estimated_total, quote.estimated_total)
+
+    def test_next_visit_times_for_each_frequency(self):
+        for frequency, days in (("weekly", 7), ("biweekly", 14), ("monthly", 30)):
+            Quote.objects.all().delete()
+            quote = self.make(service_frequency=frequency)
+            quote.job_status = "done"
+            quote.save()
+
+            next_visit = quote.book_next_visit()
+
+            self.assertEqual(next_visit.scheduled_start, self.start + datetime.timedelta(days=days))
+
+    def test_next_visit_is_not_duplicated(self):
+        quote = self.make(service_frequency="biweekly")
+        quote.job_status = "done"
+        quote.save()
+
+        first = quote.book_next_visit()
+        second = quote.book_next_visit()
+
+        self.assertIsNotNone(first)
+        self.assertIsNone(second)
+        self.assertEqual(Quote.objects.count(), 2)
+
+    def test_repeat_stops_after_repeat_until(self):
+        last_day = timezone.localtime(self.start).date() + datetime.timedelta(days=6)
+        quote = self.make(service_frequency="weekly", repeat_until=last_day)
+        quote.job_status = "done"
+        quote.save()
+
+        self.assertIsNone(quote.book_next_visit())
+
+    def test_one_off_job_books_no_next_visit(self):
+        quote = self.make()
+        quote.job_status = "done"
+        quote.save()
+
+        self.assertIsNone(quote.book_next_visit())
+
+    def test_quote_form_has_the_job_section(self):
+        user_model = get_user_model()
+        user = user_model.objects.create_superuser(
+            username="admin",
+            email="admin@example.com",
+            password="test-password",
+        )
+        self.client.force_login(user)
+        quote = self.make()
+
+        response = self.client.get(
+            reverse("admin:business_manager_quote_change", args=[quote.pk])
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'name="job_status"')
+        self.assertContains(response, 'name="service_frequency"')
+        self.assertContains(response, 'name="repeat_until"')
 
 
 class ReceiptTextParserTests(SimpleTestCase):

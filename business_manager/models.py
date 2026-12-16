@@ -2,7 +2,7 @@ import uuid
 import datetime
 import io
 import math
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from django.db import models, transaction
 from django.core.validators import FileExtensionValidator, MaxValueValidator, MinValueValidator
 from django.core.mail import EmailMessage
@@ -31,6 +31,52 @@ def receipt_upload_path(instance, filename):
     extension = filename.rsplit('.', 1)[-1].lower() if '.' in filename else 'jpg'
     return f"receipts/{timezone.localdate():%Y/%m}/{uuid.uuid4().hex}.{extension}"
 
+class BusinessProfile(models.Model):
+    """The one record with your business details, shown on every invoice."""
+
+    business_name = models.CharField(max_length=150, default='Roonscapes Lawn & Garden')
+    email = models.EmailField(blank=True, default='')
+    phone = models.CharField(max_length=30, blank=True, default='')
+    address = models.TextField(
+        blank=True,
+        default='',
+        verbose_name='Business address',
+        help_text='Shown at the top of every invoice.',
+    )
+    hst_number = models.CharField(
+        max_length=30,
+        blank=True,
+        default='',
+        verbose_name='HST number',
+        help_text='Leave blank if you are not registered for HST.',
+    )
+    tax_rate = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        default=Decimal('0.00'),
+        verbose_name='HST rate (%)',
+        help_text='Tax percent added to new invoices. Leave at 0 if you do not charge HST.',
+    )
+    invoice_footer = models.TextField(
+        blank=True,
+        default='',
+        verbose_name='Invoice footer',
+        help_text='Payment note shown at the bottom of every invoice. Leave blank for the default e-transfer line.',
+    )
+
+    class Meta:
+        verbose_name = 'business profile'
+        verbose_name_plural = 'Business profile'
+
+    @classmethod
+    def load(cls):
+        profile, _ = cls.objects.get_or_create(pk=1)
+        return profile
+
+    def __str__(self):
+        return self.business_name or 'Business profile'
+
+
 class Customer(models.Model):
     name = models.CharField(max_length=150)
     email = models.EmailField(unique=True)
@@ -45,6 +91,17 @@ class Customer(models.Model):
 
     def __str__(self):
         return self.name
+
+    def delete(self, *args, **kwargs):
+        """Keep a customer that has an emailed bill, so the bill and its number stay."""
+        sent_invoices = self.invoices.filter(pdf_emailed=True)
+        if sent_invoices.exists():
+            raise models.ProtectedError(
+                'This customer has an invoice that was emailed to them. '
+                'That bill and its number must stay, so the customer cannot be deleted.',
+                sent_invoices,
+            )
+        return super().delete(*args, **kwargs)
 
 
 class Property(models.Model):
@@ -131,12 +188,101 @@ class Quote(models.Model):
         verbose_name='Scheduled end',
         help_text='When you expect to finish.',
     )
+    JOB_STATUS_CHOICES = [
+        ('booked', 'Booked'),
+        ('done', 'Done'),
+        ('cancelled', 'Cancelled'),
+        ('no_show', 'No-show'),
+    ]
+    FREQUENCY_CHOICES = [
+        ('one_off', 'One-off'),
+        ('weekly', 'Every week'),
+        ('biweekly', 'Every 2 weeks'),
+        ('monthly', 'Every month'),
+    ]
+    FREQUENCY_DAYS = {'weekly': 7, 'biweekly': 14, 'monthly': 30}
+    job_status = models.CharField(
+        max_length=20,
+        choices=JOB_STATUS_CHOICES,
+        default='booked',
+        verbose_name='Job status',
+        help_text='Set Done, Cancelled or No-show after the visit.',
+    )
+    completed_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name='Completed at',
+        help_text='When the work was finished. Filled in when you mark the job Done.',
+    )
+    job_notes = models.TextField(
+        blank=True,
+        default='',
+        verbose_name='Job notes',
+        help_text='What was done on site, access details, anything to remember.',
+    )
+    service_frequency = models.CharField(
+        max_length=20,
+        choices=FREQUENCY_CHOICES,
+        default='one_off',
+        verbose_name='Repeat',
+    )
+    repeat_until = models.DateField(
+        null=True,
+        blank=True,
+        verbose_name='Repeat until',
+        help_text='Leave blank to keep repeating until you stop it.',
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     def clean(self):
         super().clean()
         if self.scheduled_start and self.scheduled_end and self.scheduled_end <= self.scheduled_start:
             raise ValidationError({'scheduled_end': 'The end time must be after the start time.'})
+
+    def save(self, *args, **kwargs):
+        if self.job_status == 'done' and self.completed_at is None:
+            self.completed_at = timezone.now()
+            update_fields = kwargs.get('update_fields')
+            if update_fields is not None:
+                kwargs['update_fields'] = set(update_fields) | {'completed_at'}
+        super().save(*args, **kwargs)
+
+    def book_next_visit(self):
+        """Book the next visit of a repeating job. Returns the new quote, or None."""
+        days = self.FREQUENCY_DAYS.get(self.service_frequency)
+        if not days or self.job_status != 'done' or self.scheduled_start is None or not self.customer_id:
+            return None
+
+        next_start = self.scheduled_start + datetime.timedelta(days=days)
+        next_end = self.scheduled_end + datetime.timedelta(days=days) if self.scheduled_end else None
+        next_day = timezone.localtime(next_start).date()
+        if self.repeat_until and next_day > self.repeat_until:
+            return None
+
+        already_booked = Quote.objects.filter(
+            customer_id=self.customer_id,
+            property_id=self.property_id,
+            scheduled_start=next_start,
+        ).exclude(job_status__in=['cancelled', 'no_show']).exists()
+        if already_booked:
+            return None
+
+        return Quote.objects.create(
+            customer_id=self.customer_id,
+            property_id=self.property_id,
+            service_type=self.service_type,
+            estimated_square_footage=self.estimated_square_footage,
+            notes=self.notes,
+            estimated_total=self.estimated_total,
+            status='pending',
+            requested_date=next_day,
+            requested_time_window=self.requested_time_window,
+            scheduled_start=next_start,
+            scheduled_end=next_end,
+            service_frequency=self.service_frequency,
+            repeat_until=self.repeat_until,
+            job_status='booked',
+        )
 
     @classmethod
     def schedule_clashes(cls, start, end=None, exclude_id=None):
@@ -145,8 +291,9 @@ class Quote(models.Model):
             return cls.objects.none()
         end = end or start
         clashes = (
-            cls.objects.select_related('customer')
+            cls.objects            .select_related('customer')
             .exclude(status='expired')
+            .exclude(job_status__in=['cancelled', 'no_show'])
             .filter(scheduled_start__lt=end)
             .filter(
                 models.Q(scheduled_end__gt=start)
@@ -186,6 +333,26 @@ class Invoice(models.Model):
     issue_date = models.DateField(auto_now_add=True)
     paid_date = models.DateField(null=True, blank=True)
     due_date = models.DateField()
+    subtotal = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        null=True,
+        verbose_name='Subtotal (before tax)',
+        help_text='The price before tax. The tax and the total are worked out when you save.',
+    )
+    tax_rate = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        default=Decimal('0.00'),
+        verbose_name='HST rate (%)',
+        help_text='Leave at 0 if you do not charge HST.',
+    )
+    tax_amount = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        default=Decimal('0.00'),
+        verbose_name='HST amount',
+    )
     final_amount = models.DecimalField(max_digits=10, decimal_places=2)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='unpaid')
     billing_address = models.TextField(
@@ -230,7 +397,17 @@ class Invoice(models.Model):
                     self.billing_address = customer.billing_address
                 if not self.service_address:
                     self.service_address = self.default_service_address(customer)
-                
+
+            # The subtotal is the price before tax. The tax and total follow from it.
+            if self.subtotal is None:
+                self.subtotal = self.final_amount if self.final_amount is not None else Decimal('0.00')
+            self.subtotal = Decimal(str(self.subtotal))
+            self.tax_rate = Decimal(str(self.tax_rate)) if self.tax_rate is not None else Decimal('0.00')
+            self.tax_amount = (self.subtotal * self.tax_rate / Decimal('100')).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+            self.final_amount = self.subtotal + self.tax_amount
+            if update_fields is not None and {'subtotal', 'tax_rate'} & set(update_fields):
+                kwargs['update_fields'] = set(update_fields) | {'tax_amount', 'final_amount'}
+
             super().save(*args, **kwargs)
 
     def default_service_address(self, customer):
@@ -319,23 +496,34 @@ class Invoice(models.Model):
 
     def send_billing_email(self):
         """Compiles an itemized spreadsheet-styled PDF and emails it directly to the customer."""
-        subject = f"Invoice {self.invoice_number} from Roonscapes Lawn & Garden"
-        
+        profile = BusinessProfile.load()
+        business_name = profile.business_name or 'Roonscapes Lawn & Garden'
+        subject = f"Invoice {self.invoice_number} from {business_name}"
+
+        tax_lines = ''
+        if self.tax_amount:
+            tax_lines = (
+                f"Subtotal:       ${self.subtotal:,.2f}\n"
+                f"HST ({self.tax_rate:g}%):    ${self.tax_amount:,.2f}\n"
+            )
+
         message_body = (
             f"Hello {self.customer.name},\n\n"
             f"Thank you for your business! Your latest property maintenance invoice is ready for review.\n\n"
             f"Invoice Number: {self.invoice_number}\n"
+            f"{tax_lines}"
             f"Total Due:      ${self.final_amount:,.2f}\n"
             f"Due Date:       {self.due_date}\n\n"
             f"We have attached a complete itemized spreadsheet breakdown copy to this email for your financial records.\n\n"
             f"Best regards,\n"
-            f"Roonscapes Lawn & Garden Team"
+            f"{business_name}"
         )
         
         line_items, subtotal = self.build_line_items()
 
         context_data = {
             'invoice': self,
+            'profile': profile,
             'line_items': line_items,
             'subtotal': subtotal,
         }

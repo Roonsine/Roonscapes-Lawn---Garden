@@ -3,7 +3,7 @@ from django.http import FileResponse, Http404
 from django.contrib.admin.views.decorators import staff_member_required
 from django.template.loader import render_to_string
 from xhtml2pdf import pisa
-from .models import Invoice
+from .models import BusinessProfile, Invoice
 
 @staff_member_required
 def download_invoice_pdf(request, invoice_id):
@@ -14,7 +14,12 @@ def download_invoice_pdf(request, invoice_id):
         raise Http404("Invoice not found")
 
     line_items, subtotal = invoice.build_line_items()
-    context_data = {'invoice': invoice, 'line_items': line_items, 'subtotal': subtotal}
+    context_data = {
+        'invoice': invoice,
+        'profile': BusinessProfile.load(),
+        'line_items': line_items,
+        'subtotal': subtotal,
+    }
     html_string = render_to_string('admin/invoice_pdf.html', context_data)
     
     # Render PDF straight into system RAM buffer
