@@ -592,6 +592,43 @@ def allocate_invoice_number():
         return number
 
 
+CATEGORY_INVOICE_PAYMENT = 'Invoice payment'
+CATEGORY_OTHER_INCOME = 'Other income'
+CATEGORY_RECEIPT_PURCHASE = 'Receipt purchase'
+CATEGORY_OTHER_EXPENSE = 'Other expense'
+INCOME_CATEGORY_GROUP = 'Income'
+
+
+def _category_group(group, labels):
+    return (group, [(label, label) for label in labels])
+
+
+CATEGORY_CHOICES = [
+    _category_group(INCOME_CATEGORY_GROUP, [CATEGORY_INVOICE_PAYMENT, CATEGORY_OTHER_INCOME]),
+    _category_group('Job materials & supplies', ['Plants, soil & mulch', 'Tools & supplies', 'Equipment & repairs']),
+    _category_group('Vehicle & equipment', ['Fuel', 'Vehicle maintenance', 'Equipment rental']),
+    _category_group('Business overhead', [
+        'Insurance',
+        'Phone & internet',
+        'Software & bank fees',
+        'Advertising & marketing',
+        'Licences & permits',
+        'Professional fees',
+    ]),
+    _category_group('Other', [CATEGORY_RECEIPT_PURCHASE, CATEGORY_OTHER_EXPENSE]),
+]
+
+INCOME_CATEGORIES = {CATEGORY_INVOICE_PAYMENT, CATEGORY_OTHER_INCOME}
+
+
+def category_group_for(category):
+    """Return the heading of the group that holds this category."""
+    for group, options in CATEGORY_CHOICES:
+        if any(value == category for value, _ in options):
+            return group
+    return ''
+
+
 class Transaction(models.Model):
     TYPE_CHOICES = [
         ('income', 'Income'),
@@ -601,7 +638,7 @@ class Transaction(models.Model):
     transaction_type = models.CharField(max_length=10, choices=TYPE_CHOICES)
     date = models.DateField(default=timezone.localdate)
     merchant = models.CharField(max_length=120, blank=True)
-    category = models.CharField(max_length=80)
+    category = models.CharField(max_length=80, choices=CATEGORY_CHOICES)
     description = models.CharField(max_length=200, blank=True)
     subtotal = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
     tax_amount = models.DecimalField(
@@ -638,5 +675,14 @@ class Transaction(models.Model):
         verbose_name = 'income / expense entry'
         verbose_name_plural = 'income / expense entries'
 
+    def clean(self):
+        super().clean()
+        if not self.category:
+            return
+        if self.transaction_type == 'income' and self.category not in INCOME_CATEGORIES:
+            raise ValidationError({'category': 'Income entries need an income category, such as Invoice payment or Other income.'})
+        if self.transaction_type == 'expense' and self.category in INCOME_CATEGORIES:
+            raise ValidationError({'category': 'Expense entries need an expense category, not an income category.'})
+
     def __str__(self):
-        return f"{self.get_transaction_type_display()}: ${self.amount:,.2f} - {self.category}"
+        return f"{self.get_transaction_type_display()}: ${self.amount:,.2f} - {self.get_category_display()}"

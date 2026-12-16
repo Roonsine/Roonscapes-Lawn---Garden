@@ -62,6 +62,13 @@ class WebsiteContent(models.Model):
         verbose_name='Hero photo',
         help_text='Wide photo for the top banner. About 1600 x 900 pixels works well. Leave empty to use the green banner.',
     )
+    service_area_text = models.CharField(
+        max_length=200,
+        blank=True,
+        default='Serving Chatham-Kent and surrounding areas.',
+        verbose_name='Service area line',
+        help_text='Shown in the top banner under the button. Leave empty to hide it.',
+    )
 
     about_title = models.CharField(
         max_length=150,
@@ -73,6 +80,11 @@ class WebsiteContent(models.Model):
         default='',
         verbose_name='About text',
         help_text='A few lines about your business. Leave empty to hide this section on the website.',
+    )
+    is_insured = models.BooleanField(
+        default=False,
+        verbose_name='Show "Fully insured" in About',
+        help_text='Tick only if you have business liability insurance. Shows a short line in the About section.',
     )
 
     services_title = models.CharField(
@@ -109,6 +121,13 @@ class WebsiteContent(models.Model):
     quote_text = models.TextField(
         default="Share a few details about your property and the service you need. We'll follow up about your estimate.",
         verbose_name='Quote form text',
+    )
+    estimate_note = models.CharField(
+        max_length=300,
+        blank=True,
+        default='This is an estimate only. We will confirm the final price after we see your property.',
+        verbose_name='Estimate note',
+        help_text='Shown under the estimated price on the quote form. Leave empty to hide it.',
     )
 
     class Meta:

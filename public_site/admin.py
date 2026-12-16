@@ -12,11 +12,11 @@ class WebsiteContentAdmin(ModelAdmin):
 
     fieldsets = [
         ('Top banner', {
-            'fields': ('hero_title', 'hero_subtitle', 'hero_button_text', 'hero_image', 'hero_preview'),
+            'fields': ('hero_title', 'hero_subtitle', 'hero_button_text', 'service_area_text', 'hero_image', 'hero_preview'),
         }),
         ('About section', {
-            'fields': ('about_title', 'about_text'),
-            'description': 'Shown between the services and the gallery. Leave the text empty to hide it.',
+            'fields': ('about_title', 'about_text', 'is_insured'),
+            'description': 'Shown between the services and the gallery. Leave the text empty and the insured box unticked to hide it.',
         }),
         ('Service cards', {
             'fields': (
@@ -27,7 +27,7 @@ class WebsiteContentAdmin(ModelAdmin):
             ),
         }),
         ('Gallery and quote form headings', {
-            'fields': ('gallery_title', 'quote_title', 'quote_text'),
+            'fields': ('gallery_title', 'quote_title', 'quote_text', 'estimate_note'),
         }),
     ]
     readonly_fields = ('hero_preview',)

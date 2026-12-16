@@ -28,6 +28,9 @@
             <h2>{{ content.hero_title }}</h2>
             <p>{{ content.hero_subtitle }}</p>
             <a href="#contact" class="btn">{{ content.hero_button_text }}</a>
+            {% if content.service_area_text %}
+            <p class="hero-service-area">{{ content.service_area_text }}</p>
+            {% endif %}
         </div>
     </section>
 
@@ -51,11 +54,12 @@
         </div>
     </section>
 
-    {% if content.about_text %}
+    {% if content.about_text or content.is_insured %}
     <section id="about">
         <div class="container">
             <h2 class="section-title">{{ content.about_title }}</h2>
-            <p class="about-text">{{ content.about_text }}</p>
+            {% if content.about_text %}<p class="about-text">{{ content.about_text }}</p>{% endif %}
+            {% if content.is_insured %}<p class="about-badge">Fully insured</p>{% endif %}
         </div>
     </section>
     {% endif %}
@@ -176,6 +180,9 @@
                     <span>Calculated Estimate Preview</span>
                     <strong id="live_price_display">$35.00</strong>
                 </div>
+                {% if content.estimate_note %}
+                <p class="quote-estimate-note">{{ content.estimate_note }}</p>
+                {% endif %}
                 <p id="live_price_warning" class="quote-price-warning" role="alert" aria-live="polite"></p>
 
                 <button type="submit" class="quote-submit">Submit Quote</button>

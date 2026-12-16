@@ -14,7 +14,7 @@ from django.utils.html import format_html
 from django.utils import timezone
 
 # Import your database tables directly from models.py
-from .models import BusinessProfile, Customer, Property, Quote, Invoice, Transaction
+from .models import BusinessProfile, Customer, Property, Quote, Invoice, Transaction, category_group_for
 from .receipt_ocr import OCRUnavailable, ReceiptOCRError, extract_receipt_image
 
 # ========================================================
@@ -366,7 +366,7 @@ class InvoiceAdmin(CustomerAddressMixin, ModelAdmin):
 
 
 class TransactionAdmin(ModelAdmin):
-    list_display = ('date', 'transaction_type', 'merchant', 'category', 'description', 'amount', 'tax_amount', 'receipt_link')
+    list_display = ('date', 'transaction_type', 'merchant', 'category_group', 'category', 'description', 'amount', 'tax_amount', 'receipt_link')
     list_filter = ('transaction_type', 'category', 'date')
     search_fields = ('merchant', 'category', 'description')
     ordering = ('-date', '-created_at')
@@ -385,7 +385,11 @@ class TransactionAdmin(ModelAdmin):
     ]
 
     class Media:
-        js = ('business_manager/receipt_ocr.js',)
+        js = ('business_manager/receipt_ocr.js', 'business_manager/transaction_category.js')
+
+    @admin.display(description='Group')
+    def category_group(self, obj):
+        return category_group_for(obj.category) or '—'
 
     invoice_managed_fields = (
         'transaction_type', 'date', 'merchant', 'category', 'description',

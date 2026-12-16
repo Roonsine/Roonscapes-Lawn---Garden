@@ -1,7 +1,13 @@
 from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
 
-from .models import Invoice, ReleasedInvoiceNumber, Transaction, invoice_number_value
+from .models import (
+    CATEGORY_INVOICE_PAYMENT,
+    Invoice,
+    ReleasedInvoiceNumber,
+    Transaction,
+    invoice_number_value,
+)
 
 
 @receiver(post_delete, sender=Invoice)
@@ -23,7 +29,7 @@ def sync_paid_invoice_transaction(sender, instance, **kwargs):
                 "transaction_type": "income",
                 "date": instance.paid_date or instance.issue_date,
                 "merchant": instance.customer.name,
-                "category": "Invoice payment",
+                "category": CATEGORY_INVOICE_PAYMENT,
                 "description": f"Payment for invoice {instance.invoice_number}"[:200],
                 "subtotal": instance.final_amount,
                 "tax_amount": "0.00",

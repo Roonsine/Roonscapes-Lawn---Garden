@@ -7,6 +7,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import SimpleTestCase
 from django.test import TestCase
 from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
 from django.db.models import ProtectedError
 from django.urls import reverse
 from django.utils import timezone
@@ -171,7 +172,7 @@ class AdminDashboardTests(TestCase):
         Transaction.objects.create(
             transaction_type="income",
             date=today,
-            category="Service payment",
+            category="Other income",
             description="Mowing",
             amount="250.00",
         )
@@ -184,7 +185,7 @@ class AdminDashboardTests(TestCase):
         Transaction.objects.create(
             transaction_type="income",
             date=previous_month,
-            category="Service payment",
+            category="Other income",
             amount="900.00",
         )
 
@@ -898,3 +899,39 @@ class ReceiptTextParserTests(SimpleTestCase):
         self.assertEqual(result["amount"], "14.68")
         image_to_string.assert_called_once()
         self.assertEqual(image_to_string.call_args.kwargs["config"], "--psm 4")
+
+
+class TransactionCategoryTests(TestCase):
+    def setUp(self):
+        user_model = get_user_model()
+        user = user_model.objects.create_superuser(
+            username="admin",
+            email="admin@example.com",
+            password="test-password",
+        )
+        self.client.force_login(user)
+
+    def test_add_form_has_grouped_category_dropdown(self):
+        response = self.client.get(reverse("admin:business_manager_transaction_add"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'name="category"')
+        self.assertContains(response, 'label="Income"')
+        self.assertContains(response, 'label="Business overhead"')
+        self.assertContains(response, "transaction_category.js")
+
+    def test_category_must_match_transaction_type(self):
+        Transaction(transaction_type="expense", category="Fuel", amount="40.00").full_clean()
+        Transaction(transaction_type="income", category="Invoice payment", amount="40.00").full_clean()
+
+        with self.assertRaises(ValidationError):
+            Transaction(transaction_type="income", category="Fuel", amount="40.00").full_clean()
+        with self.assertRaises(ValidationError):
+            Transaction(transaction_type="expense", category="Invoice payment", amount="40.00").full_clean()
+
+    def test_changelist_shows_category_group_column(self):
+        Transaction.objects.create(transaction_type="expense", category="Fuel", amount="40.00")
+
+        response = self.client.get(reverse("admin:business_manager_transaction_changelist"))
+
+        self.assertContains(response, "Vehicle &amp; equipment")

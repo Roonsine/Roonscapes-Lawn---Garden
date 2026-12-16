@@ -97,6 +97,45 @@ class PublicPageContentTests(TestCase):
         self.assertContains(response, content.hero_image.url)
         self.assertNotContains(response, 'unsplash.com')
 
+    def test_service_area_line_shows_and_hides(self):
+        content = WebsiteContent.load()
+        content.service_area_text = 'Serving Kent County and Essex.'
+        content.save()
+
+        response = self.client.get('/')
+        self.assertContains(response, 'Serving Kent County and Essex.')
+
+        content.service_area_text = ''
+        content.save()
+        response = self.client.get('/')
+        self.assertNotContains(response, 'hero-service-area')
+
+    def test_estimate_note_shows_under_price(self):
+        content = WebsiteContent.load()
+        content.estimate_note = 'Estimate only. Final price after we visit.'
+        content.save()
+
+        response = self.client.get('/')
+        self.assertContains(response, 'Estimate only. Final price after we visit.')
+
+        content.estimate_note = ''
+        content.save()
+        response = self.client.get('/')
+        self.assertNotContains(response, 'quote-estimate-note')
+
+    def test_insured_badge_shows_only_when_ticked(self):
+        content = WebsiteContent.load()
+        self.assertFalse(content.is_insured)
+        response = self.client.get('/')
+        self.assertNotContains(response, 'Fully insured')
+        self.assertNotContains(response, 'id="about"')
+
+        content.is_insured = True
+        content.save()
+        response = self.client.get('/')
+        self.assertContains(response, 'id="about"')
+        self.assertContains(response, 'Fully insured')
+
 
 class WebsiteAdminTests(TestCase):
     def setUp(self):
@@ -131,6 +170,7 @@ class WebsiteAdminTests(TestCase):
                 'hero_title': 'New Title From Admin',
                 'hero_subtitle': content.hero_subtitle,
                 'hero_button_text': content.hero_button_text,
+                'service_area_text': content.service_area_text,
                 'about_title': content.about_title,
                 'about_text': '',
                 'services_title': content.services_title,
@@ -143,6 +183,7 @@ class WebsiteAdminTests(TestCase):
                 'gallery_title': content.gallery_title,
                 'quote_title': content.quote_title,
                 'quote_text': content.quote_text,
+                'estimate_note': content.estimate_note,
             },
         )
 

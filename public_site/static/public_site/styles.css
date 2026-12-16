@@ -88,6 +88,13 @@ nav ul li a:hover {
     margin-right: auto;
 }
 
+.hero-content .hero-service-area {
+    margin: 1.1rem auto 0;
+    font-size: 0.95rem;
+    font-weight: 600;
+    color: #d7e8da;
+}
+
 .btn {
     display: inline-block;
     background-color: #2e6f40;
@@ -207,6 +214,17 @@ nav ul li a:hover {
     color: #4a5d4e;
 }
 
+.about-badge {
+    width: fit-content;
+    margin: 1.25rem auto 0;
+    padding: 0.4rem 1rem;
+    border: 1px solid #cce4d1;
+    border-radius: 999px;
+    background: #eff8f1;
+    color: #235330;
+    font-weight: 700;
+}
+
 .placeholder-img {
     width: 100%;
     height: 100%;
@@ -284,6 +302,12 @@ nav ul li a:hover {
     border-color: #eec6c1;
     background: #fdf1f0;
     color: #8f2d21;
+}
+
+#contact .quote-estimate-note {
+    margin: -0.5rem 0 0;
+    color: #5b6b5e;
+    font-size: 0.85rem;
 }
 
 #contact .quote-price-warning {

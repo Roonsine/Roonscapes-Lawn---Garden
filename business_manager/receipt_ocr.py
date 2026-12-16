@@ -6,6 +6,8 @@ from decimal import Decimal
 from django.conf import settings
 from PIL import Image, ImageOps, UnidentifiedImageError
 
+from .models import CATEGORY_RECEIPT_PURCHASE
+
 
 MAX_RECEIPT_BYTES = 10 * 1024 * 1024
 MAX_IMAGE_PIXELS = 25_000_000
@@ -141,7 +143,7 @@ def parse_receipt_text(text):
         "subtotal": "" if subtotal is None else f"{subtotal:.2f}",
         "tax_amount": f"{tax_amount:.2f}",
         "amount": f"{total:.2f}",
-        "category": "Receipt purchase",
+        "category": CATEGORY_RECEIPT_PURCHASE,
         "transaction_type": "expense",
     }
 
