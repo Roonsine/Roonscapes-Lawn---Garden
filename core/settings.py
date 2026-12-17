@@ -226,7 +226,7 @@ EMAIL_HOST_USER = env('EMAIL_USER')  # <-- Replace with your real business addre
 EMAIL_HOST_PASSWORD = env('EMAIL_PASS')           # <-- Replace with your generated app password
 
 # 5. Set the visible sender tag information displayed in the customer's inbox
-DEFAULT_FROM_EMAIL = 'Roonscapes Lawn & Garden <{EMAIL_HOST_USER}>'
+DEFAULT_FROM_EMAIL = f'Roonscapes Lawn & Garden <{EMAIL_HOST_USER}>'
 
 
 # Static files (CSS, JavaScript, Images)

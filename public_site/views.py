@@ -1,12 +1,19 @@
-from django.shortcuts import render, redirect
+import logging
+import math
+from decimal import Decimal
+
+from django.conf import settings
 from django.contrib import messages
+from django.core.mail import send_mail
+from django.shortcuts import render, redirect
+from django.urls import reverse
 from django.utils import timezone
 from django.utils.dateparse import parse_date
 from business_manager.models import Customer, Property, Quote, BusinessProfile
-from decimal import Decimal
-import math
 
 from .models import GalleryPhoto, WebsiteContent
+
+logger = logging.getLogger(__name__)
 
 def whole_number(raw):
     """Return the whole number in raw, or None when the text is not a whole number."""
@@ -28,6 +35,79 @@ def page_context(form=None):
     if form is not None:
         context['form'] = form
     return context
+
+
+def send_quote_emails(request, quote):
+    """Email the owner about a new quote request and send the customer a copy."""
+    profile = BusinessProfile.load()
+    content = WebsiteContent.load()
+    business_name = profile.business_name or 'Roonscapes Lawn & Garden'
+    from_email = settings.DEFAULT_FROM_EMAIL
+    requested = quote.requested_date
+    date_text = f"{requested:%a %b} {requested.day}, {requested.year}" if requested else 'not chosen'
+    time_text = quote.get_requested_time_window_display()
+    estimate_text = f"${quote.estimated_total:,.2f}"
+    service_address = quote.property.service_address if quote.property else 'not given'
+
+    owner_email = (profile.email or '').strip() or settings.EMAIL_HOST_USER
+    if owner_email:
+        admin_url = request.build_absolute_uri(
+            reverse('admin:business_manager_quote_change', args=[quote.pk])
+        )
+        owner_body = (
+            "New quote request from the website.\n\n"
+            f"Name: {quote.customer.name}\n"
+            f"Email: {quote.customer.email}\n"
+            f"Phone: {quote.customer.phone or 'not given'}\n"
+            f"Service address: {service_address}\n"
+            f"Billing address: {quote.customer.billing_address or 'not given'}\n"
+            f"Requested date: {date_text}\n"
+            f"Requested time: {time_text}\n"
+            f"Service: {quote.service_type}\n"
+            f"Lawn size: {quote.estimated_square_footage:,} sq ft\n"
+            f"Estimate: {estimate_text}\n"
+            f"Notes: {quote.notes or 'none'}\n\n"
+            f"Open in admin: {admin_url}\n"
+        )
+        try:
+            send_mail(
+                f"New quote request from {quote.customer.name}",
+                owner_body,
+                from_email,
+                [owner_email],
+                fail_silently=False,
+            )
+        except Exception:
+            logger.exception('Could not send the quote request alert to %s', owner_email)
+
+    customer_lines = [
+        f"Hello {quote.customer.name},",
+        "",
+        "Thank you for your quote request. We received it and will be in touch to confirm the details.",
+        "",
+        f"Service: {quote.service_type}",
+        f"Requested date: {date_text} ({time_text})",
+        f"Service address: {service_address}",
+        f"Estimated price: {estimate_text}",
+    ]
+    estimate_note = (content.estimate_note or '').strip()
+    if estimate_note:
+        customer_lines.extend(['', estimate_note])
+    if profile.phone:
+        customer_lines.extend(['', f"If anything changes, reply to this email or call {profile.phone}."])
+    else:
+        customer_lines.extend(['', "If anything changes, just reply to this email."])
+    customer_lines.extend(['', 'Thank you,', business_name])
+    try:
+        send_mail(
+            f"We got your quote request - {business_name}",
+            "\n".join(customer_lines),
+            from_email,
+            [quote.customer.email],
+            fail_silently=False,
+        )
+    except Exception:
+        logger.exception('Could not send the quote confirmation to %s', quote.customer.email)
 
 
 # Create your views here.
@@ -146,7 +226,7 @@ def home_page(request):
 
 
         # 4. Save the new quote directly into your business manager tables
-        Quote.objects.create(
+        quote = Quote.objects.create(
             customer = customer,
             property = service_property,
             service_type = final_service_desc,
@@ -157,6 +237,7 @@ def home_page(request):
             requested_date = requested_date,
             requested_time_window = requested_time_window,
         )
+        send_quote_emails(request, quote)
 
         messages.success(
             request,

@@ -1,9 +1,14 @@
 import shutil
 import tempfile
+from datetime import timedelta
+from unittest.mock import patch
 
+from django.core import mail
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
+from business_manager.models import BusinessProfile, Quote
 
 from .models import GalleryPhoto, WebsiteContent
 
@@ -189,3 +194,66 @@ class WebsiteAdminTests(TestCase):
 
         self.assertEqual(response.status_code, 302)
         self.assertContains(self.client.get('/'), 'New Title From Admin')
+
+
+class QuoteRequestEmailTests(TestCase):
+    def setUp(self):
+        profile = BusinessProfile.load()
+        profile.email = 'owner@roonscapes.example'
+        profile.phone = '555-0100'
+        profile.save()
+        content = WebsiteContent.load()
+        content.estimate_note = 'Estimate only. Final price after we visit.'
+        content.save()
+
+    def quote_data(self):
+        return {
+            'name': 'Pat Doe',
+            'email': 'pat@example.com',
+            'phone': '555-0199',
+            'service_address': '12 Oak St',
+            'billing_address': '12 Oak St',
+            'requested_date': (timezone.localdate() + timedelta(days=1)).isoformat(),
+            'requested_time_window': 'morning',
+            'service_type': 'Lawn Maintenance',
+            'sq_ft': '5000',
+            'include_edging': 'yes',
+            'notes': 'Gate is unlocked.',
+        }
+
+    def test_quote_request_emails_owner_and_customer(self):
+        response = self.client.post(reverse('home'), self.quote_data())
+
+        self.assertEqual(response.status_code, 302)
+        quote = Quote.objects.get()
+        self.assertEqual(len(mail.outbox), 2)
+        owner_mail, customer_mail = mail.outbox
+        self.assertEqual(owner_mail.to, ['owner@roonscapes.example'])
+        self.assertIn('New quote request from Pat Doe', owner_mail.subject)
+        self.assertIn('12 Oak St', owner_mail.body)
+        self.assertIn('$45.00', owner_mail.body)
+        self.assertIn('Gate is unlocked.', owner_mail.body)
+        self.assertIn(f'/admin/business_manager/quote/{quote.pk}/change/', owner_mail.body)
+        self.assertEqual(customer_mail.to, ['pat@example.com'])
+        self.assertIn('We got your quote request', customer_mail.subject)
+        self.assertIn('$45.00', customer_mail.body)
+        self.assertIn('Estimate only. Final price after we visit.', customer_mail.body)
+        self.assertIn('555-0100', customer_mail.body)
+
+    def test_email_failure_does_not_stop_quote_request(self):
+        with patch('public_site.views.send_mail', side_effect=Exception('Mail is down')):
+            response = self.client.post(reverse('home'), self.quote_data())
+
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(Quote.objects.filter(customer__email='pat@example.com').exists())
+
+    def test_owner_alert_uses_account_email_when_profile_email_blank(self):
+        profile = BusinessProfile.load()
+        profile.email = ''
+        profile.save()
+
+        with self.settings(EMAIL_HOST_USER='account@example.com'):
+            response = self.client.post(reverse('home'), self.quote_data())
+
+        self.assertEqual(response.status_code, 302)
+        self.assertIn(['account@example.com'], [message.to for message in mail.outbox])
