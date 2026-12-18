@@ -1,36 +1,105 @@
+import json
 import logging
 import math
+import re
+import urllib.parse
+import urllib.request
 from decimal import Decimal
 
 from django.conf import settings
 from django.contrib import messages
+from django.core.exceptions import ValidationError
 from django.core.mail import send_mail
+from django.core.validators import validate_email
+from django.http import JsonResponse
 from django.shortcuts import render, redirect
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.dateparse import parse_date
+from django.views.decorators.http import require_GET
 from business_manager.models import Customer, Property, Quote, BusinessProfile
 
 from .models import GalleryPhoto, WebsiteContent
 
 logger = logging.getLogger(__name__)
 
+SERVICE_TYPES = ('Lawn Maintenance', 'Weeding Maintenance')
+PHONE_HELP = 'Please enter a 10-digit phone number, for example 519-555-0123.'
+ADDRESS_HELP = (
+    'Please enter a full address with street number, street and city. '
+    'For example: 12 Oak St, Chatham, ON N7L 1A1.'
+)
+GEOAPIFY_AUTOCOMPLETE_URL = 'https://api.geoapify.com/v1/geocode/autocomplete'
+# Prefer places near Chatham-Kent when the text could match many places.
+ADDRESS_SEARCH_BIAS = 'proximity:-82.1910,42.4048'
+
+
 def whole_number(raw):
-    """Return the whole number in raw, or None when the text is not a whole number."""
+    """Return the whole number in raw, or None when the text is blank or not a whole number."""
     text = (raw or '').strip()
-    if text == '':
-        return 0
-    if not text.lstrip('+').isdigit():
+    if not text.isdigit():
         return None
     return int(text)
 
 
-def page_context(form=None):
+def clean_email(raw):
+    """Return the email in a standard form, or '' when it is not a valid address."""
+    email = (raw or '').strip().lower()
+    if not email or len(email) > 254:
+        return ''
+    try:
+        validate_email(email)
+    except ValidationError:
+        return ''
+    return email
+
+
+def clean_phone(raw):
+    """Return the phone as 519-555-0123, or '' when it is not a 10-digit North American number."""
+    text = (raw or '').strip()
+    if not text or not re.fullmatch(r'[\d\s().+-]+', text):
+        return ''
+    digits = re.sub(r'\D', '', text)
+    if len(digits) == 11 and digits.startswith('1'):
+        digits = digits[1:]
+    if len(digits) != 10:
+        return ''
+    # North American area codes and exchange numbers cannot start with 0 or 1.
+    if digits[0] not in '23456789' or digits[3] not in '23456789':
+        return ''
+    return f'{digits[:3]}-{digits[3:6]}-{digits[6:]}'
+
+
+def address_problem(address):
+    """Return an error when the address is incomplete, or '' when it looks like a full address."""
+    text = (address or '').strip()
+    if not text:
+        return ADDRESS_HELP
+    if len(text) > 300:
+        return 'Please keep the address under 300 characters.'
+    parts = [part.strip() for part in text.split(',') if part.strip()]
+    has_number = any(char.isdigit() for char in text)
+    has_street_name = bool(re.search(r'[A-Za-z]{2,}', text))
+    if (
+        not has_number
+        or not has_street_name
+        or len(text) < 10
+        or len(parts) < 2
+        or not any(char.isdigit() for char in parts[0])
+    ):
+        return ADDRESS_HELP
+    return ''
+
+
+def page_context(form=None, errors=None):
     """Return the editable website content for the customer page."""
     context = {
         'content': WebsiteContent.load(),
         'photos': GalleryPhoto.objects.filter(is_published=True),
         'profile': BusinessProfile.load(),
+        'today': timezone.localdate().isoformat(),
+        'errors': errors or {},
+        'address_suggestions': bool((settings.GEOAPIFY_API_KEY or '').strip()),
     }
     if form is not None:
         context['form'] = form
@@ -110,80 +179,164 @@ def send_quote_emails(request, quote):
         logger.exception('Could not send the quote confirmation to %s', quote.customer.email)
 
 
+def suggestion_text(item):
+    """Build one clean address line from a Geoapify result. Return '' when it is not a street address."""
+    house_number = (item.get('housenumber') or '').strip()
+    street = (item.get('street') or '').strip()
+    if not house_number or not street:
+        return ''
+    city = (item.get('city') or '').strip()
+    region = ' '.join(
+        part
+        for part in (
+            (item.get('state_code') or item.get('state') or '').strip(),
+            (item.get('postcode') or '').strip(),
+        )
+        if part
+    )
+    return ', '.join(part for part in (f'{house_number} {street}', city, region) if part)
+
+
+@require_GET
+def address_suggest(request):
+    """Return up to 5 address suggestions for the text typed in the quote form."""
+    query = (request.GET.get('q') or '').strip()
+    key = (settings.GEOAPIFY_API_KEY or '').strip()
+    if not key or len(query) < 4 or len(query) > 200:
+        return JsonResponse({'suggestions': []})
+    params = urllib.parse.urlencode({
+        'text': query,
+        'filter': 'countrycode:ca',
+        'bias': ADDRESS_SEARCH_BIAS,
+        'limit': 5,
+        'lang': 'en',
+        'format': 'json',
+        'apiKey': key,
+    })
+    try:
+        api_request = urllib.request.Request(
+            f'{GEOAPIFY_AUTOCOMPLETE_URL}?{params}',
+            headers={'User-Agent': 'RoonscapesWebsite/1.0'},
+        )
+        with urllib.request.urlopen(api_request, timeout=5) as response:
+            payload = json.loads(response.read().decode('utf-8'))
+        suggestions = []
+        for item in payload.get('results', [])[:5]:
+            text = suggestion_text(item)
+            if text and text not in suggestions:
+                suggestions.append(text)
+    except Exception:
+        logger.exception('Address suggestion lookup failed')
+        return JsonResponse({'suggestions': []})
+    return JsonResponse({'suggestions': suggestions})
+
+
 # Create your views here.
 def home_page(request):
     if request.method == "POST":
-        # 1. Capture the fields from the upgraded HTML form.
-        name = request.POST.get('name', '')
-        email = (request.POST.get('email') or '').strip().lower()
-        phone = request.POST.get('phone')
+        # 1. Check every field. Keep a short error for each field the customer must fix.
+        errors = {}
+
+        name = (request.POST.get('name') or '').strip()
+        if len(name) < 2:
+            errors['name'] = 'Please enter your full name.'
+        elif len(name) > 150:
+            errors['name'] = 'Please keep your name under 150 characters.'
+
+        email = clean_email(request.POST.get('email'))
+        if not email:
+            errors['email'] = 'Please enter a valid email address, for example name@example.com.'
+
+        phone = clean_phone(request.POST.get('phone'))
+        if not phone:
+            errors['phone'] = PHONE_HELP
+
+        # The service address is required, so a quote always says where the work happens.
         service_address = (request.POST.get('service_address') or '').strip()
+        address_error = address_problem(service_address)
+        if address_error:
+            errors['service_address'] = address_error
+
+        # A bill needs an address. The checkbox copies the service address.
         billing_same_as_service = request.POST.get('billing_same_as_service') == 'yes'
         billing_address = (request.POST.get('billing_address') or '').strip()
         if billing_same_as_service:
             billing_address = service_address
+        elif not billing_address:
+            errors['billing_address'] = (
+                'Please add the billing address, or tick the box if it is the same as the service address.'
+            )
+        else:
+            address_error = address_problem(billing_address)
+            if address_error:
+                errors['billing_address'] = address_error
+
+        # The requested date is required, so the customer books a day for the work.
         requested_date = parse_date(request.POST.get('requested_date') or '')
         requested_time_window = request.POST.get('requested_time_window', 'anytime')
         if requested_time_window not in dict(Quote.TIME_WINDOW_CHOICES):
             requested_time_window = 'anytime'
-
-        # The service address is required, so a quote always says where the work happens.
-        if not service_address:
-            messages.error(request, 'Please add the address where the work happens.')
-            return render(request, 'public_site/index.html', page_context(request.POST))
-
-        # A bill needs an address. The checkbox copies the service address.
-        if not billing_address:
-            messages.error(
-                request,
-                'Please add the billing address, or tick the box if it is the same as the service address.',
-            )
-            return render(request, 'public_site/index.html', page_context(request.POST))
-
-        # The requested date is required, so the customer books a day for the work.
         if requested_date is None:
-            messages.error(request, 'Please choose the day you would like the work done.')
-            return render(request, 'public_site/index.html', page_context(request.POST))
-        if requested_date < timezone.localdate():
-            messages.error(request, 'Please choose today or a later date.')
-            return render(request, 'public_site/index.html', page_context(request.POST))
+            errors['requested_date'] = 'Please choose the day you would like the work done.'
+        elif requested_date < timezone.localdate():
+            errors['requested_date'] = 'Please choose today or a later date.'
 
         service_type = request.POST.get('service_type', 'Lawn Maintenance')
+        if service_type not in SERVICE_TYPES:
+            errors['service_type'] = 'Please choose a service from the list.'
+
         include_edging = request.POST.get('include_edging') == 'yes'
-        notes = request.POST.get('notes', '')
+        notes = (request.POST.get('notes') or '').strip()
+        if len(notes) > 2000:
+            errors['notes'] = 'Please keep the notes under 2,000 characters.'
 
         # Keep the numbers sane. A huge value makes an amount the database cannot read back.
         sq_ft = whole_number(request.POST.get('sq_ft'))
-        if sq_ft is None:
-            messages.error(request, 'Please enter the lawn size as a whole number, for example 2000.')
-            return render(request, 'public_site/index.html', page_context(request.POST))
-        if not 0 <= sq_ft <= 1000000:
-            messages.error(request, 'Please enter a lawn size between 0 and 1,000,000 square feet.')
-            return render(request, 'public_site/index.html', page_context(request.POST))
+        if service_type == 'Lawn Maintenance':
+            if sq_ft is None:
+                errors['sq_ft'] = 'Please enter the lawn size as a whole number, for example 2000.'
+            elif not 0 <= sq_ft <= 1000000:
+                errors['sq_ft'] = 'Please enter a lawn size between 0 and 1,000,000 square feet.'
 
         weeding_hours = whole_number(request.POST.get('weeding_hours'))
+        if service_type == 'Weeding Maintenance':
+            if weeding_hours is None:
+                errors['weeding_hours'] = 'Please enter the time as a whole number of hours.'
+            elif not 1 <= weeding_hours <= 100:
+                errors['weeding_hours'] = 'Please enter between 1 and 100 hours.'
+
+        if errors:
+            return render(request, 'public_site/index.html', page_context(request.POST, errors))
+
+        # The service field that the customer did not use is blank or invalid. Store a safe zero.
+        if sq_ft is None:
+            sq_ft = 0
         if weeding_hours is None:
-            messages.error(request, 'Please enter the maintenance time as a whole number of hours.')
-            return render(request, 'public_site/index.html', page_context(request.POST))
-        if not 0 <= weeding_hours <= 100:
-            messages.error(request, 'Please enter between 0 and 100 maintenance hours.')
-            return render(request, 'public_site/index.html', page_context(request.POST))
+            weeding_hours = 0
 
+        # 2. Find the customer by email, ignoring letter case. Create one on the first request.
+        customer = Customer.objects.filter(email__iexact=email).first()
+        if customer is None:
+            customer = Customer.objects.create(
+                email=email,
+                name=name,
+                phone=phone,
+                billing_address=billing_address,
+            )
 
-        # 2. Get or create the customer profile using their email as a unique identifier.
-        customer, created = Customer.objects.get_or_create(
-            email = email,
-            defaults={
-                'name': name,
-                'phone': phone,
-                'billing_address': billing_address,
-            }
-        )
-
-        # Keep the billing address current, since the customer just told us where to bill.
-        if billing_address and customer.billing_address != billing_address:
+        # Keep the customer details current, since the customer just told us.
+        changed_fields = []
+        if customer.name != name:
+            customer.name = name
+            changed_fields.append('name')
+        if customer.phone != phone:
+            customer.phone = phone
+            changed_fields.append('phone')
+        if customer.billing_address != billing_address:
             customer.billing_address = billing_address
-            customer.save(update_fields=['billing_address'])
+            changed_fields.append('billing_address')
+        if changed_fields:
+            customer.save(update_fields=changed_fields)
 
         # 3. Each address is its own property, so a customer can have more than one.
         service_property, _ = Property.objects.get_or_create(

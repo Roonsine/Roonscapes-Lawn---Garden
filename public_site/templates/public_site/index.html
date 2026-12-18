@@ -98,29 +98,41 @@
                 </div>
             {% endif %}
 
-            <form method="POST" action="{% url 'home' %}" class="quote-form">
+            <form method="POST" action="{% url 'home' %}" class="quote-form" novalidate>
                 {% csrf_token %}
 
                 <div class="quote-fields">
                     <div class="quote-field">
                         <label for="quote_name">Full Name</label>
-                        <input type="text" id="quote_name" name="name" value="{{ form.name }}" required>
+                        <input type="text" id="quote_name" name="name" value="{{ form.name }}" autocomplete="name" minlength="2" maxlength="150" required{% if errors.name %} aria-invalid="true" aria-describedby="quote_name_error"{% endif %}>
+                        <p class="field-error" id="quote_name_error" role="alert">{{ errors.name }}</p>
                     </div>
                     <div class="quote-field">
                         <label for="quote_email">Email</label>
-                        <input type="email" id="quote_email" name="email" value="{{ form.email }}" required>
+                        <input type="email" id="quote_email" name="email" value="{{ form.email }}" autocomplete="email" maxlength="254" required{% if errors.email %} aria-invalid="true" aria-describedby="quote_email_error"{% endif %}>
+                        <p class="field-error" id="quote_email_error" role="alert">{{ errors.email }}</p>
                     </div>
                     <div class="quote-field">
                         <label for="quote_phone">Phone</label>
-                        <input type="text" id="quote_phone" name="phone" value="{{ form.phone }}">
+                        <input type="tel" id="quote_phone" name="phone" value="{{ form.phone }}" placeholder="519-555-0123" autocomplete="tel" inputmode="tel" maxlength="25" required{% if errors.phone %} aria-invalid="true" aria-describedby="quote_phone_error"{% endif %}>
+                        <p class="field-error" id="quote_phone_error" role="alert">{{ errors.phone }}</p>
                     </div>
                     <div class="quote-field">
                         <label for="quote_address">Service Address</label>
-                        <input type="text" id="quote_address" name="service_address" value="{{ form.service_address }}" placeholder="Street, city, postal code" required>
+                        <div class="address-field">
+                            <input type="text" id="quote_address" name="service_address" value="{{ form.service_address }}" placeholder="Start typing your street address" autocomplete="off" maxlength="300" required{% if address_suggestions %} data-suggest-url="{% url 'address_suggest' %}" aria-autocomplete="list" aria-controls="quote_address_suggestions" aria-expanded="false"{% endif %}{% if errors.service_address %} aria-invalid="true" aria-describedby="quote_address_error"{% endif %}>
+                            {% if address_suggestions %}<ul class="address-suggestions" id="quote_address_suggestions" role="listbox" aria-label="Service address suggestions" hidden></ul>{% endif %}
+                        </div>
+                        {% if address_suggestions %}<small>Start typing your address, then pick the matching one from the list.</small>{% endif %}
+                        <p class="field-error" id="quote_address_error" role="alert">{{ errors.service_address }}</p>
                     </div>
                     <div class="quote-field">
                         <label for="quote_billing_address">Billing Address</label>
-                        <input type="text" id="quote_billing_address" name="billing_address" value="{{ form.billing_address }}" placeholder="Street, city, postal code">
+                        <div class="address-field">
+                            <input type="text" id="quote_billing_address" name="billing_address" value="{{ form.billing_address }}" placeholder="Start typing your street address" autocomplete="off" maxlength="300"{% if address_suggestions %} data-suggest-url="{% url 'address_suggest' %}" aria-autocomplete="list" aria-controls="quote_billing_address_suggestions" aria-expanded="false"{% endif %}{% if errors.billing_address %} aria-invalid="true" aria-describedby="quote_billing_address_error"{% endif %}>
+                            {% if address_suggestions %}<ul class="address-suggestions" id="quote_billing_address_suggestions" role="listbox" aria-label="Billing address suggestions" hidden></ul>{% endif %}
+                        </div>
+                        <p class="field-error" id="quote_billing_address_error" role="alert">{{ errors.billing_address }}</p>
                     </div>
                     <div class="quote-field">
                         <label for="billing_same_as_service" class="quote-checkbox">
@@ -130,8 +142,9 @@
                     </div>
                     <div class="quote-field">
                         <label for="quote_date">Requested Date</label>
-                        <input type="date" id="quote_date" name="requested_date" value="{{ form.requested_date }}" required>
+                        <input type="date" id="quote_date" name="requested_date" value="{{ form.requested_date }}" min="{{ today }}" required{% if errors.requested_date %} aria-invalid="true" aria-describedby="quote_date_error"{% endif %}>
                         <small>We will confirm the time with you.</small>
+                        <p class="field-error" id="quote_date_error" role="alert">{{ errors.requested_date }}</p>
                     </div>
                     <div class="quote-field">
                         <label for="quote_time">Requested Time</label>
@@ -146,16 +159,18 @@
 
                 <div class="quote-field">
                     <label for="service_type">Select Core Service</label>
-                    <select id="service_type" name="service_type">
+                    <select id="service_type" name="service_type"{% if errors.service_type %} aria-invalid="true" aria-describedby="service_type_error"{% endif %}>
                         <option value="Lawn Maintenance"{% if form.service_type == "Lawn Maintenance" %} selected{% endif %}>Basic Cut (Mow &amp; Blow)</option>
                         <option value="Weeding Maintenance"{% if form.service_type == "Weeding Maintenance" %} selected{% endif %}>Weeding &amp; Routine Gardening Maintenance</option>
                     </select>
+                    <p class="field-error" id="service_type_error" role="alert">{{ errors.service_type }}</p>
                 </div>
 
                 <div id="lawn_group" class="quote-service-fields">
                     <div class="quote-field">
                         <label for="sq_ft">Estimated Lawn Size (Square Footage)</label>
-                        <input type="number" id="sq_ft" name="sq_ft" value="{{ form.sq_ft|default:1000 }}" min="0" max="1000000" step="1">
+                        <input type="number" id="sq_ft" name="sq_ft" value="{{ form.sq_ft|default:1000 }}" min="0" max="1000000" step="1" inputmode="numeric"{% if errors.sq_ft %} aria-invalid="true" aria-describedby="sq_ft_error"{% endif %}>
+                        <p class="field-error" id="sq_ft_error" role="alert">{{ errors.sq_ft }}</p>
                     </div>
                     <label for="include_edging" class="quote-checkbox">
                         <input type="checkbox" id="include_edging" name="include_edging" value="yes"{% if form.include_edging == "yes" %} checked{% endif %}>
@@ -166,14 +181,16 @@
                 <div id="gardening_group" class="quote-service-fields quote-hidden">
                     <div class="quote-field">
                         <label for="weeding_hours">Estimated Maintenance Time (Hours)</label>
-                        <input type="number" id="weeding_hours" name="weeding_hours" value="{{ form.weeding_hours|default:1 }}" min="1" max="100" step="1">
+                        <input type="number" id="weeding_hours" name="weeding_hours" value="{{ form.weeding_hours|default:1 }}" min="1" max="100" step="1" inputmode="numeric"{% if errors.weeding_hours %} aria-invalid="true" aria-describedby="weeding_hours_error"{% endif %}>
                         <small>Billed at $40.00/hour</small>
+                        <p class="field-error" id="weeding_hours_error" role="alert">{{ errors.weeding_hours }}</p>
                     </div>
                 </div>
 
                 <div class="quote-field">
                     <label for="quote_notes">Special Notes / Access Information</label>
-                    <textarea id="quote_notes" name="notes" rows="4">{{ form.notes }}</textarea>
+                    <textarea id="quote_notes" name="notes" rows="4" maxlength="2000"{% if errors.notes %} aria-invalid="true" aria-describedby="quote_notes_error"{% endif %}>{{ form.notes }}</textarea>
+                    <p class="field-error" id="quote_notes_error" role="alert">{{ errors.notes }}</p>
                 </div>
 
                 <div class="quote-price" aria-live="polite">
@@ -210,6 +227,7 @@
         if (sameBillingCheckbox.checked) {
             billingAddressInput.value = serviceAddressInput.value;
             billingAddressInput.disabled = true;
+            setFieldError(billingAddressInput, '');
         } else {
             billingAddressInput.disabled = false;
         }
@@ -229,10 +247,7 @@
     // Read a whole number inside the allowed range. Returns null when the text is not one.
     function readWholeNumber(input, min, max) {
         const raw = input.value.trim();
-        if (raw === '') {
-            return min > 0 ? null : 0;
-        }
-        if (!/^[+]?\d+$/.test(raw)) {
+        if (!/^\d+$/.test(raw)) {
             return null;
         }
         const value = Number(raw);
@@ -313,6 +328,308 @@
     edgingCheckbox.addEventListener('change', updateFormFieldsAndCalculate);
     hoursInput.addEventListener('input', updateFormFieldsAndCalculate);
     updateFormFieldsAndCalculate();
+
+    // Field checks. The server runs the same checks and shows the errors again if needed.
+    const ADDRESS_HELP = 'Please enter a full address with street number, street and city. For example: 12 Oak St, Chatham, ON N7L 1A1.';
+    const PHONE_HELP = 'Please enter a 10-digit phone number, for example 519-555-0123.';
+
+    const nameInput = document.getElementById('quote_name');
+    const emailInput = document.getElementById('quote_email');
+    const phoneInput = document.getElementById('quote_phone');
+    const dateInput = document.getElementById('quote_date');
+    const notesInput = document.getElementById('quote_notes');
+    const quoteForm = document.querySelector('.quote-form');
+
+    function setFieldError(input, message) {
+        const errorBox = document.getElementById(input.id + '_error');
+        if (message) {
+            input.setAttribute('aria-invalid', 'true');
+            if (errorBox) {
+                errorBox.textContent = message;
+                input.setAttribute('aria-describedby', errorBox.id);
+            }
+        } else {
+            input.removeAttribute('aria-invalid');
+            if (errorBox) {
+                errorBox.textContent = '';
+            }
+        }
+    }
+
+    // Read a North American phone number and return it as 519-555-0123, or '' when it is not valid.
+    function readPhone(text) {
+        const value = text.trim();
+        if (!/^[\d\s().+-]+$/.test(value)) {
+            return '';
+        }
+        let digits = value.replace(/\D/g, '');
+        if (digits.length === 11 && digits[0] === '1') {
+            digits = digits.slice(1);
+        }
+        if (digits.length !== 10 || !'23456789'.includes(digits[0]) || !'23456789'.includes(digits[3])) {
+            return '';
+        }
+        return digits.slice(0, 3) + '-' + digits.slice(3, 6) + '-' + digits.slice(6);
+    }
+
+    // Return an error when the address is not a full street address, or '' when it looks fine.
+    function addressProblem(text) {
+        const value = text.trim();
+        const parts = value.split(',').map(function (part) { return part.trim(); }).filter(Boolean);
+        const hasNumber = /\d/.test(value);
+        const hasStreetName = /[A-Za-z]{2,}/.test(value);
+        if (
+            value.length < 10 ||
+            value.length > 300 ||
+            !hasNumber ||
+            !hasStreetName ||
+            parts.length < 2 ||
+            !/\d/.test(parts[0])
+        ) {
+            return ADDRESS_HELP;
+        }
+        return '';
+    }
+
+    function checkAddress(input, emptyMessage) {
+        const value = input.value.trim();
+        const message = value ? addressProblem(value) : emptyMessage;
+        setFieldError(input, message);
+        return !message;
+    }
+
+    function validateQuoteForm() {
+        const problems = [];
+
+        function check(input, message) {
+            setFieldError(input, message);
+            if (message) {
+                problems.push(input);
+            }
+        }
+
+        check(nameInput, nameInput.value.trim().length < 2 ? 'Please enter your full name.' : '');
+
+        const emailValue = emailInput.value.trim();
+        check(
+            emailInput,
+            /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailValue)
+                ? ''
+                : 'Please enter a valid email address, for example name@example.com.'
+        );
+
+        const phoneValue = readPhone(phoneInput.value);
+        check(phoneInput, phoneValue ? '' : PHONE_HELP);
+        if (phoneValue) {
+            phoneInput.value = phoneValue;
+        }
+
+        if (!checkAddress(serviceAddressInput, ADDRESS_HELP)) {
+            problems.push(serviceAddressInput);
+        }
+
+        if (sameBillingCheckbox.checked) {
+            setFieldError(billingAddressInput, '');
+        } else if (!checkAddress(
+            billingAddressInput,
+            'Please add the billing address, or tick the box if it is the same as the service address.'
+        )) {
+            problems.push(billingAddressInput);
+        }
+
+        let dateMessage = '';
+        if (!dateInput.value) {
+            dateMessage = 'Please choose the day you would like the work done.';
+        } else if (dateInput.min && dateInput.value < dateInput.min) {
+            dateMessage = 'Please choose today or a later date.';
+        }
+        check(dateInput, dateMessage);
+
+        check(
+            notesInput,
+            notesInput.value.trim().length > 2000 ? 'Please keep the notes under 2,000 characters.' : ''
+        );
+
+        if (problems.length) {
+            problems[0].focus();
+            return false;
+        }
+        return true;
+    }
+
+    [nameInput, emailInput, phoneInput, dateInput, notesInput].forEach(function (input) {
+        input.addEventListener('input', function () {
+            setFieldError(input, '');
+        });
+    });
+
+    phoneInput.addEventListener('blur', function () {
+        const formatted = readPhone(phoneInput.value);
+        if (formatted) {
+            phoneInput.value = formatted;
+            setFieldError(phoneInput, '');
+        }
+    });
+
+    if (quoteForm) {
+        quoteForm.addEventListener('submit', function (event) {
+            if (submitButton.disabled || !validateQuoteForm()) {
+                event.preventDefault();
+            }
+        });
+    }
+
+    // Address suggestions. The site asks its own server, which keeps the Geoapify key private.
+    function attachAddressSuggestions(input) {
+        const list = document.getElementById(input.id + '_suggestions');
+        const url = input.dataset.suggestUrl;
+        if (!list || !url) {
+            return;
+        }
+        let timer = null;
+        let blurTimer = null;
+        let controller = null;
+        let requestId = 0;
+        let items = [];
+        let activeIndex = -1;
+
+        function closeList() {
+            list.hidden = true;
+            list.innerHTML = '';
+            input.setAttribute('aria-expanded', 'false');
+            items = [];
+            activeIndex = -1;
+        }
+
+        function chooseItem(index) {
+            if (index < 0 || index >= items.length) {
+                return;
+            }
+            input.value = items[index];
+            if (timer) {
+                clearTimeout(timer);
+            }
+            requestId += 1;
+            if (controller) {
+                controller.abort();
+            }
+            setFieldError(input, '');
+            if (input === serviceAddressInput && sameBillingCheckbox.checked) {
+                billingAddressInput.value = input.value;
+            }
+            closeList();
+        }
+
+        function highlightItem() {
+            Array.from(list.children).forEach(function (child, index) {
+                const active = index === activeIndex;
+                child.classList.toggle('is-active', active);
+                child.setAttribute('aria-selected', active ? 'true' : 'false');
+            });
+        }
+
+        function showSuggestions(results) {
+            list.innerHTML = '';
+            activeIndex = -1;
+            if (!results.length) {
+                closeList();
+                return;
+            }
+            items = results.slice();
+            results.forEach(function (text, index) {
+                const item = document.createElement('li');
+                item.className = 'address-suggestion';
+                item.setAttribute('role', 'option');
+                item.setAttribute('aria-selected', 'false');
+                item.textContent = text;
+                item.addEventListener('pointerdown', function (event) {
+                    event.preventDefault();
+                    chooseItem(index);
+                });
+                list.appendChild(item);
+            });
+            list.hidden = false;
+            input.setAttribute('aria-expanded', 'true');
+        }
+
+        function fetchSuggestions(query) {
+            const thisRequest = ++requestId;
+            if (controller) {
+                controller.abort();
+            }
+            controller = new AbortController();
+            fetch(url + '?q=' + encodeURIComponent(query), {
+                headers: { 'Accept': 'application/json' },
+                signal: controller.signal
+            })
+                .then(function (response) {
+                    return response.ok ? response.json() : { suggestions: [] };
+                })
+                .then(function (data) {
+                    if (thisRequest !== requestId) {
+                        return;
+                    }
+                    const results = Array.isArray(data.suggestions) ? data.suggestions : [];
+                    if (input.value.trim() === query) {
+                        showSuggestions(results);
+                    }
+                })
+                .catch(function () {
+                    if (thisRequest === requestId) {
+                        closeList();
+                    }
+                });
+        }
+
+        input.addEventListener('input', function () {
+            setFieldError(input, '');
+            if (timer) {
+                clearTimeout(timer);
+            }
+            const query = input.value.trim();
+            if (query.length < 4) {
+                requestId += 1;
+                if (controller) {
+                    controller.abort();
+                }
+                closeList();
+                return;
+            }
+            timer = setTimeout(function () {
+                fetchSuggestions(query);
+            }, 300);
+        });
+
+        input.addEventListener('keydown', function (event) {
+            if (list.hidden || !items.length) {
+                return;
+            }
+            if (event.key === 'ArrowDown') {
+                event.preventDefault();
+                activeIndex = (activeIndex + 1) % items.length;
+                highlightItem();
+            } else if (event.key === 'ArrowUp') {
+                event.preventDefault();
+                activeIndex = (activeIndex - 1 + items.length) % items.length;
+                highlightItem();
+            } else if (event.key === 'Enter' && activeIndex >= 0) {
+                event.preventDefault();
+                chooseItem(activeIndex);
+            } else if (event.key === 'Escape') {
+                closeList();
+            }
+        });
+
+        input.addEventListener('blur', function () {
+            if (blurTimer) {
+                clearTimeout(blurTimer);
+            }
+            blurTimer = setTimeout(closeList, 100);
+        });
+    }
+
+    attachAddressSuggestions(serviceAddressInput);
+    attachAddressSuggestions(billingAddressInput);
 
     // Gallery photo pop-up.
     const lightbox = document.getElementById('lightbox');

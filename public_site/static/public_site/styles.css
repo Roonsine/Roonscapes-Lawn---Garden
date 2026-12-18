@@ -374,6 +374,67 @@ nav ul li a:hover {
     color: #647367;
 }
 
+#contact .quote-field input:disabled {
+    background: #eff3ef;
+    color: #5b6b5e;
+}
+
+#contact .field-error {
+    margin: 0;
+    color: #8f2d21;
+    font-size: 0.85rem;
+    font-weight: 600;
+}
+
+#contact .field-error:empty {
+    display: none;
+}
+
+#contact .quote-field input[aria-invalid="true"],
+#contact .quote-field select[aria-invalid="true"],
+#contact .quote-field textarea[aria-invalid="true"] {
+    border-color: #b23a2b;
+    background: #fdf6f5;
+}
+
+#contact .address-field {
+    position: relative;
+}
+
+#contact .address-suggestions {
+    position: absolute;
+    z-index: 20;
+    top: calc(100% + 2px);
+    left: 0;
+    right: 0;
+    margin: 0;
+    padding: 0.25rem 0;
+    list-style: none;
+    background: #ffffff;
+    border: 1px solid #c3d1c7;
+    border-radius: 6px;
+    box-shadow: 0 8px 20px rgba(43, 58, 43, 0.12);
+    max-height: 240px;
+    overflow-y: auto;
+}
+
+#contact .address-suggestions[hidden] {
+    display: none;
+}
+
+#contact .address-suggestion {
+    padding: 0.6rem 0.85rem;
+    color: #2b3a2b;
+    font-size: 0.92rem;
+    line-height: 1.35;
+    cursor: pointer;
+}
+
+#contact .address-suggestion:hover,
+#contact .address-suggestion.is-active {
+    background: #eff8f1;
+}
+
 #contact .quote-service-fields {
     display: grid;
     gap: 1rem;

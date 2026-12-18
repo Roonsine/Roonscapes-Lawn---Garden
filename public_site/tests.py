@@ -1,6 +1,9 @@
+import io
+import json
 import shutil
 import tempfile
 from datetime import timedelta
+from decimal import Decimal
 from unittest.mock import patch
 
 from django.core import mail
@@ -8,7 +11,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
-from business_manager.models import BusinessProfile, Quote
+from business_manager.models import BusinessProfile, Customer, Quote
 
 from .models import GalleryPhoto, WebsiteContent
 
@@ -210,9 +213,9 @@ class QuoteRequestEmailTests(TestCase):
         return {
             'name': 'Pat Doe',
             'email': 'pat@example.com',
-            'phone': '555-0199',
-            'service_address': '12 Oak St',
-            'billing_address': '12 Oak St',
+            'phone': '519-555-0199',
+            'service_address': '12 Oak St, Chatham, ON N7L 1A1',
+            'billing_address': '12 Oak St, Chatham, ON N7L 1A1',
             'requested_date': (timezone.localdate() + timedelta(days=1)).isoformat(),
             'requested_time_window': 'morning',
             'service_type': 'Lawn Maintenance',
@@ -231,6 +234,7 @@ class QuoteRequestEmailTests(TestCase):
         self.assertEqual(owner_mail.to, ['owner@roonscapes.example'])
         self.assertIn('New quote request from Pat Doe', owner_mail.subject)
         self.assertIn('12 Oak St', owner_mail.body)
+        self.assertIn('519-555-0199', owner_mail.body)
         self.assertIn('$45.00', owner_mail.body)
         self.assertIn('Gate is unlocked.', owner_mail.body)
         self.assertIn(f'/admin/business_manager/quote/{quote.pk}/change/', owner_mail.body)
@@ -257,3 +261,195 @@ class QuoteRequestEmailTests(TestCase):
 
         self.assertEqual(response.status_code, 302)
         self.assertIn(['account@example.com'], [message.to for message in mail.outbox])
+
+
+class QuoteFormValidationTests(TestCase):
+    def quote_data(self, **overrides):
+        data = {
+            'name': 'Pat Doe',
+            'email': 'Pat@Example.com',
+            'phone': '(519) 555-0199',
+            'service_address': '12 Oak St, Chatham, ON N7L 1A1',
+            'billing_same_as_service': 'yes',
+            'requested_date': (timezone.localdate() + timedelta(days=1)).isoformat(),
+            'requested_time_window': 'morning',
+            'service_type': 'Lawn Maintenance',
+            'sq_ft': '5000',
+            'notes': '',
+        }
+        data.update(overrides)
+        return data
+
+    def test_valid_request_saves_clean_phone_email_and_address(self):
+        response = self.client.post(reverse('home'), self.quote_data())
+
+        self.assertEqual(response.status_code, 302)
+        quote = Quote.objects.get()
+        self.assertEqual(quote.customer.email, 'pat@example.com')
+        self.assertEqual(quote.customer.phone, '519-555-0199')
+        self.assertEqual(quote.customer.billing_address, '12 Oak St, Chatham, ON N7L 1A1')
+        self.assertEqual(quote.property.service_address, '12 Oak St, Chatham, ON N7L 1A1')
+
+    def test_phone_with_country_code_is_accepted(self):
+        response = self.client.post(reverse('home'), self.quote_data(phone='1-519-555-0199'))
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(Quote.objects.get().customer.phone, '519-555-0199')
+
+    def test_separate_billing_address_is_required_and_checked(self):
+        response = self.client.post(
+            reverse('home'),
+            self.quote_data(billing_same_as_service='', billing_address=''),
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Please add the billing address, or tick the box')
+        self.assertEqual(Quote.objects.count(), 0)
+
+        response = self.client.post(
+            reverse('home'),
+            self.quote_data(billing_same_as_service='', billing_address='Oak St'),
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Please enter a full address')
+        self.assertEqual(Quote.objects.count(), 0)
+
+        response = self.client.post(
+            reverse('home'),
+            self.quote_data(billing_same_as_service='', billing_address='9 King St, Chatham, ON N7L 2A2'),
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(Quote.objects.get().customer.billing_address, '9 King St, Chatham, ON N7L 2A2')
+
+    def test_weeding_service_checks_hours(self):
+        response = self.client.post(
+            reverse('home'),
+            self.quote_data(service_type='Weeding Maintenance', weeding_hours='0'),
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Please enter between 1 and 100 hours.')
+        self.assertEqual(Quote.objects.count(), 0)
+
+        response = self.client.post(
+            reverse('home'),
+            self.quote_data(service_type='Weeding Maintenance', weeding_hours='3'),
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(Quote.objects.get().estimated_total, Decimal('120.00'))
+
+    def test_invalid_fields_show_an_error_and_save_nothing(self):
+        cases = [
+            ({'name': 'A'}, 'Please enter your full name.'),
+            ({'name': 'A' * 151}, 'Please keep your name under 150 characters.'),
+            ({'email': 'not-an-email'}, 'Please enter a valid email address'),
+            ({'email': ''}, 'Please enter a valid email address'),
+            ({'phone': ''}, 'Please enter a 10-digit phone number'),
+            ({'phone': '12345'}, 'Please enter a 10-digit phone number'),
+            ({'phone': '519-155-0199'}, 'Please enter a 10-digit phone number'),
+            ({'phone': 'call me'}, 'Please enter a 10-digit phone number'),
+            ({'service_address': ''}, 'Please enter a full address'),
+            ({'service_address': 'Oak St, Chatham'}, 'Please enter a full address'),
+            ({'service_address': '12 Oak St Chatham'}, 'Please enter a full address'),
+            ({'requested_date': ''}, 'Please choose the day you would like the work done.'),
+            (
+                {'requested_date': (timezone.localdate() - timedelta(days=1)).isoformat()},
+                'Please choose today or a later date.',
+            ),
+            ({'service_type': 'Free work'}, 'Please choose a service from the list.'),
+            ({'sq_ft': ''}, 'Please enter the lawn size as a whole number'),
+            ({'sq_ft': 'abc'}, 'Please enter the lawn size as a whole number'),
+            ({'sq_ft': '1000001'}, 'Please enter a lawn size between 0 and 1,000,000 square feet.'),
+            ({'notes': 'x' * 2001}, 'Please keep the notes under 2,000 characters.'),
+        ]
+        for overrides, message in cases:
+            with self.subTest(overrides=overrides):
+                response = self.client.post(reverse('home'), self.quote_data(**overrides))
+                self.assertEqual(response.status_code, 200)
+                self.assertContains(response, message)
+                self.assertEqual(Quote.objects.count(), 0)
+
+    def test_entered_values_stay_in_the_form_after_an_error(self):
+        response = self.client.post(reverse('home'), self.quote_data(phone='12345'))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'value="Pat Doe"')
+        self.assertContains(response, 'value="12345"')
+        self.assertContains(response, 'value="12 Oak St, Chatham, ON N7L 1A1"')
+
+    def test_returning_customer_email_letter_case_does_not_matter(self):
+        customer = Customer.objects.create(name='Pat Doe', email='Pat@Example.com')
+        response = self.client.post(reverse('home'), self.quote_data(email='pat@example.com'))
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(Customer.objects.count(), 1)
+        self.assertEqual(Quote.objects.get().customer, customer)
+
+    def test_returning_customer_gets_new_phone_and_name(self):
+        self.client.post(reverse('home'), self.quote_data())
+        response = self.client.post(
+            reverse('home'),
+            self.quote_data(name='Patricia Doe', phone='519-555-0100'),
+        )
+
+        self.assertEqual(response.status_code, 302)
+        customer = Quote.objects.order_by('-pk').first().customer
+        self.assertEqual(customer.name, 'Patricia Doe')
+        self.assertEqual(customer.phone, '519-555-0100')
+        self.assertEqual(Quote.objects.count(), 2)
+
+
+class AddressSuggestTests(TestCase):
+    def fake_response(self, results):
+        class FakeResponse(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc_info):
+                self.close()
+
+        return FakeResponse(json.dumps({'results': results}).encode('utf-8'))
+
+    def test_no_key_returns_no_suggestions(self):
+        with self.settings(GEOAPIFY_API_KEY=''):
+            with patch('public_site.views.urllib.request.urlopen') as mock_open:
+                response = self.client.get(reverse('address_suggest'), {'q': '12 Oak St'})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {'suggestions': []})
+        mock_open.assert_not_called()
+
+    def test_short_query_returns_no_suggestions(self):
+        with self.settings(GEOAPIFY_API_KEY='test-key'):
+            with patch('public_site.views.urllib.request.urlopen') as mock_open:
+                response = self.client.get(reverse('address_suggest'), {'q': '12'})
+
+        self.assertEqual(response.json(), {'suggestions': []})
+        mock_open.assert_not_called()
+
+    def test_suggestions_are_clean_canadian_street_addresses(self):
+        payload = [
+            {'housenumber': '12', 'street': 'Oak St', 'city': 'Chatham', 'state_code': 'ON', 'postcode': 'N7L 1A1'},
+            {'housenumber': '12', 'street': 'Oak St', 'city': 'Chatham', 'state_code': 'ON', 'postcode': 'N7L 1A1'},
+            {'street': 'Oak St', 'city': 'Chatham', 'state_code': 'ON', 'postcode': 'N7L 1A1'},
+        ]
+        with self.settings(GEOAPIFY_API_KEY='test-key'):
+            with patch(
+                'public_site.views.urllib.request.urlopen',
+                return_value=self.fake_response(payload),
+            ) as mock_open:
+                response = self.client.get(reverse('address_suggest'), {'q': '12 Oak St, Chatham'})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {'suggestions': ['12 Oak St, Chatham, ON N7L 1A1']})
+        called_url = mock_open.call_args[0][0].full_url
+        self.assertIn('text=12+Oak+St', called_url)
+        self.assertIn('countrycode%3Aca', called_url)
+        self.assertIn('apiKey=test-key', called_url)
+        self.assertNotIn('test-key', response.content.decode())
+
+    def test_upstream_failure_returns_empty_list(self):
+        with self.settings(GEOAPIFY_API_KEY='test-key'):
+            with patch('public_site.views.urllib.request.urlopen', side_effect=OSError('network down')):
+                response = self.client.get(reverse('address_suggest'), {'q': '12 Oak St, Chatham'})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {'suggestions': []})

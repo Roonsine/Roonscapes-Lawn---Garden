@@ -228,6 +228,9 @@ EMAIL_HOST_PASSWORD = env('EMAIL_PASS')           # <-- Replace with your genera
 # 5. Set the visible sender tag information displayed in the customer's inbox
 DEFAULT_FROM_EMAIL = f'Roonscapes Lawn & Garden <{EMAIL_HOST_USER}>'
 
+# Optional Geoapify key for address suggestions on the quote form. Leave empty to turn suggestions off.
+GEOAPIFY_API_KEY = env.str('GEOAPIFY_API_KEY', default='')
+
 
 # Static files (CSS, JavaScript, Images)
 # https://docs.djangoproject.com/en/5.2/howto/static-files/
