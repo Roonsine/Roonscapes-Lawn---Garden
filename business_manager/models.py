@@ -114,8 +114,9 @@ class Property(models.Model):
     customer = models.ForeignKey(Customer, on_delete=models.CASCADE, related_name='properties')
     label = models.CharField(
         max_length=100,
-        default='Main property',
-        help_text='A short name for this place, for example Home or King St rental.',
+        blank=True,
+        default='',
+        help_text='Filled from the customer name and address when left blank. Edit it if you want a shorter name.',
     )
     service_address = models.TextField(verbose_name='Service address')
     estimated_square_footage = models.PositiveIntegerField(
@@ -130,7 +131,24 @@ class Property(models.Model):
         verbose_name = 'property'
         verbose_name_plural = 'properties'
 
+    def auto_label(self):
+        """Return the default label: Customer name - Customer address."""
+        name = ' '.join((self.customer.name or '').split()) if self.customer_id else ''
+        address = self.service_address or (self.customer.billing_address if self.customer_id else '')
+        address = ' '.join((address or '').split())
+        return ' - '.join(part for part in (name, address) if part)[:100]
+
+    def save(self, *args, **kwargs):
+        if not (self.label or '').strip():
+            self.label = self.auto_label()
+            update_fields = kwargs.get('update_fields')
+            if update_fields is not None:
+                kwargs['update_fields'] = set(update_fields) | {'label'}
+        super().save(*args, **kwargs)
+
     def __str__(self):
+        if self.label and self.customer_id and self.label.startswith(self.customer.name):
+            return self.label
         return f"{self.customer.name} — {self.label}"
 
 
@@ -325,6 +343,15 @@ class ReleasedInvoiceNumber(models.Model):
     released_at = models.DateTimeField(auto_now_add=True)
 
 
+PAYMENT_METHOD_CHOICES = [
+    ('etransfer', 'e-Transfer'),
+    ('cash', 'Cash'),
+    ('cheque', 'Cheque'),
+    ('card', 'Card'),
+    ('other', 'Other'),
+]
+
+
 class Invoice(models.Model):
     STATUS_CHOICES = [
         ('unpaid', 'Unpaid'),
@@ -359,6 +386,28 @@ class Invoice(models.Model):
     )
     final_amount = models.DecimalField(max_digits=10, decimal_places=2)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='unpaid')
+    payment_method = models.CharField(
+        max_length=20,
+        choices=PAYMENT_METHOD_CHOICES,
+        blank=True,
+        default='',
+        verbose_name='Payment method',
+        help_text='How the customer paid.',
+    )
+    paid_into_account = models.CharField(
+        max_length=100,
+        blank=True,
+        default='',
+        verbose_name='Paid into account',
+        help_text='For example Business chequing or Cash on hand.',
+    )
+    payment_reference = models.CharField(
+        max_length=200,
+        blank=True,
+        default='',
+        verbose_name='Reference or note',
+        help_text='Optional. For example an e-transfer reference or cheque number.',
+    )
     billing_address = models.TextField(
         blank=True,
         null=True,
@@ -711,6 +760,28 @@ class Transaction(models.Model):
             FileExtensionValidator(allowed_extensions=['jpg', 'jpeg', 'png', 'webp']),
             ReceiptSizeValidator(),
         ],
+    )
+    payment_method = models.CharField(
+        max_length=20,
+        choices=PAYMENT_METHOD_CHOICES,
+        blank=True,
+        default='',
+        verbose_name='Payment method',
+        help_text='How the money was received.',
+    )
+    paid_into_account = models.CharField(
+        max_length=100,
+        blank=True,
+        default='',
+        verbose_name='Paid into account',
+        help_text='Where the money went.',
+    )
+    payment_reference = models.CharField(
+        max_length=200,
+        blank=True,
+        default='',
+        verbose_name='Reference or note',
+        help_text='Optional. For example an e-transfer reference or cheque number.',
     )
     source_invoice = models.OneToOneField(
         Invoice,

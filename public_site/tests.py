@@ -289,6 +289,7 @@ class QuoteFormValidationTests(TestCase):
         self.assertEqual(quote.customer.phone, '519-555-0199')
         self.assertEqual(quote.customer.billing_address, '12 Oak St, Chatham, ON N7L 1A1')
         self.assertEqual(quote.property.service_address, '12 Oak St, Chatham, ON N7L 1A1')
+        self.assertEqual(quote.property.label, 'Pat Doe - 12 Oak St, Chatham, ON N7L 1A1')
 
     def test_phone_with_country_code_is_accepted(self):
         response = self.client.post(reverse('home'), self.quote_data(phone='1-519-555-0199'))

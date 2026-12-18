@@ -262,6 +262,9 @@ class InvoicePaymentTransactionAdminTests(TestCase):
         response = self.client.get(url)
         self.assertEqual(response.status_code, 200)
         self.assertNotContains(response, 'name="amount"')
+        self.assertNotContains(response, 'name="payment_method"')
+        self.assertNotContains(response, 'name="paid_into_account"')
+        self.assertNotContains(response, 'name="payment_reference"')
         self.assertNotContains(
             response, reverse("admin:business_manager_transaction_delete", args=[self.payment.pk])
         )
@@ -304,6 +307,7 @@ class InvoicePaymentTransactionAdminTests(TestCase):
         change_url = reverse("admin:business_manager_transaction_change", args=[self.manual.pk])
         response = self.client.get(change_url)
         self.assertContains(response, 'name="amount"')
+        self.assertContains(response, 'name="payment_method"')
 
         response = self.client.post(
             reverse("admin:business_manager_transaction_delete", args=[self.manual.pk]),
@@ -320,6 +324,96 @@ class InvoicePaymentTransactionAdminTests(TestCase):
 
         self.assertEqual(response.status_code, 302)
         self.assertFalse(Transaction.objects.filter(pk=self.payment.pk).exists())
+
+
+class InvoicePaymentDetailsTests(TestCase):
+    def setUp(self):
+        self.customer = Customer.objects.create(name="Pay Client", email="pay@example.com")
+
+    def test_payment_details_copy_to_income_entry_when_marked_paid(self):
+        invoice = Invoice.objects.create(
+            customer=self.customer,
+            due_date=timezone.localdate(),
+            final_amount="100.00",
+            status="unpaid",
+        )
+        invoice.status = "paid"
+        invoice.payment_method = "etransfer"
+        invoice.paid_into_account = "Business chequing"
+        invoice.payment_reference = "ET-12345"
+        invoice.save()
+
+        income = invoice.income_transaction
+        self.assertEqual(income.payment_method, "etransfer")
+        self.assertEqual(income.paid_into_account, "Business chequing")
+        self.assertEqual(income.payment_reference, "ET-12345")
+
+    def test_changing_payment_details_on_paid_invoice_updates_income_entry(self):
+        invoice = Invoice.objects.create(
+            customer=self.customer,
+            due_date=timezone.localdate(),
+            final_amount="100.00",
+            status="paid",
+            payment_method="cash",
+            paid_into_account="Cash on hand",
+            payment_reference="Paid at the door",
+        )
+        income = invoice.income_transaction
+
+        invoice.payment_method = "cheque"
+        invoice.paid_into_account = "Business chequing"
+        invoice.payment_reference = "Cheque 204"
+        invoice.save()
+
+        income.refresh_from_db()
+        self.assertEqual(income.payment_method, "cheque")
+        self.assertEqual(income.paid_into_account, "Business chequing")
+        self.assertEqual(income.payment_reference, "Cheque 204")
+
+    def test_admin_can_mark_invoice_paid_with_payment_details(self):
+        invoice = Invoice.objects.create(
+            customer=self.customer,
+            due_date=timezone.localdate(),
+            final_amount="100.00",
+            status="unpaid",
+        )
+        user_model = get_user_model()
+        user = user_model.objects.create_superuser(
+            username="admin",
+            email="admin@example.com",
+            password="test-password",
+        )
+        self.client.force_login(user)
+        url = reverse("admin:business_manager_invoice_change", args=[invoice.pk])
+
+        response = self.client.get(url)
+        self.assertContains(response, 'name="payment_method"')
+        self.assertContains(response, 'name="paid_into_account"')
+        self.assertContains(response, 'name="payment_reference"')
+
+        response = self.client.post(
+            url,
+            {
+                "customer": self.customer.pk,
+                "subtotal": "100.00",
+                "tax_rate": "0.00",
+                "status": "paid",
+                "paid_date": timezone.localdate().isoformat(),
+                "due_date": timezone.localdate().isoformat(),
+                "payment_method": "cash",
+                "paid_into_account": "Cash on hand",
+                "payment_reference": "Paid at the door",
+                "billing_address": "",
+                "service_address": "",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        invoice.refresh_from_db()
+        self.assertEqual(invoice.status, "paid")
+        income = invoice.income_transaction
+        self.assertEqual(income.payment_method, "cash")
+        self.assertEqual(income.paid_into_account, "Cash on hand")
+        self.assertEqual(income.payment_reference, "Paid at the door")
 
 
 class InvoiceNumberTests(TestCase):
@@ -730,6 +824,82 @@ class InvoiceTaxTests(TestCase):
         self.assertEqual(response.status_code, 200)
         form = response.context["adminform"].form
         self.assertEqual(Decimal(str(form["tax_rate"].value())), Decimal("13.00"))
+
+
+class PropertyLabelTests(TestCase):
+    def setUp(self):
+        self.customer = Customer.objects.create(
+            name="Jane Doe",
+            email="jane@example.com",
+            billing_address="5 King St, Chatham",
+        )
+
+    def test_label_is_filled_from_customer_name_and_address(self):
+        prop = Property.objects.create(
+            customer=self.customer,
+            service_address="12 Oak St\nChatham, ON N7L 1A1",
+        )
+
+        self.assertEqual(prop.label, "Jane Doe - 12 Oak St Chatham, ON N7L 1A1")
+
+    def test_custom_label_is_kept(self):
+        prop = Property.objects.create(
+            customer=self.customer,
+            service_address="12 Oak St, Chatham",
+            label="Rental on Oak",
+        )
+
+        self.assertEqual(prop.label, "Rental on Oak")
+
+    def test_clearing_a_label_fills_it_again(self):
+        prop = Property.objects.create(
+            customer=self.customer,
+            service_address="12 Oak St, Chatham",
+            label="Home",
+        )
+        prop.label = "  "
+        prop.save()
+        prop.refresh_from_db()
+
+        self.assertEqual(prop.label, "Jane Doe - 12 Oak St, Chatham")
+
+    def test_long_label_is_cut_to_100_characters(self):
+        prop = Property.objects.create(
+            customer=self.customer,
+            service_address="A" * 120,
+        )
+
+        self.assertEqual(len(prop.label), 100)
+
+    def test_admin_add_autofills_blank_label_and_loads_script(self):
+        user_model = get_user_model()
+        user = user_model.objects.create_superuser(
+            username="admin",
+            email="admin@example.com",
+            password="test-password",
+        )
+        self.client.force_login(user)
+        add_url = reverse("admin:business_manager_property_add")
+
+        response = self.client.get(add_url)
+        self.assertContains(response, "business_manager/property_label.js")
+
+        response = self.client.post(
+            add_url,
+            {
+                "customer": self.customer.pk,
+                "label": "",
+                "service_address": "12 Oak St, Chatham",
+                "estimated_square_footage": 0,
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(Property.objects.get().label, "Jane Doe - 12 Oak St, Chatham")
+
+        response = self.client.get(
+            reverse("admin:business_manager_customer_change", args=[self.customer.pk])
+        )
+        self.assertContains(response, "business_manager/property_label.js")
 
 
 class QuoteJobTests(TestCase):

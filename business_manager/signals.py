@@ -34,6 +34,9 @@ def sync_paid_invoice_transaction(sender, instance, **kwargs):
                 "subtotal": instance.final_amount,
                 "tax_amount": "0.00",
                 "amount": instance.final_amount,
+                "payment_method": instance.payment_method,
+                "paid_into_account": instance.paid_into_account,
+                "payment_reference": instance.payment_reference,
             },
         )
     else:

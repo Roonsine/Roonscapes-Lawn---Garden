@@ -83,6 +83,9 @@ class PropertyInline(TabularInline):
     extra = 1
     fields = ('label', 'service_address', 'estimated_square_footage')
 
+    class Media:
+        js = ('business_manager/property_label.js',)
+
 
 class BusinessProfileAdmin(ModelAdmin):
     """The single business profile record."""
@@ -135,6 +138,9 @@ class PropertyAdmin(ModelAdmin):
     list_filter = ('customer',)
     search_fields = ('label', 'service_address', 'customer__name', 'customer__email')
     list_per_page = 25
+
+    class Media:
+        js = ('business_manager/property_label.js',)
 
 
 class QuoteAdmin(CustomerAddressMixin, ModelAdmin):
@@ -311,7 +317,7 @@ class QuoteAdmin(CustomerAddressMixin, ModelAdmin):
 
 
 class InvoiceAdmin(CustomerAddressMixin, ModelAdmin):
-    list_display = ('invoice_number', 'customer', 'final_amount', 'status', 'paid_date', 'pdf_generated', 'pdf_emailed', 'download_pdf_button', 'due_date')
+    list_display = ('invoice_number', 'customer', 'final_amount', 'status', 'paid_date', 'payment_method', 'paid_into_account', 'pdf_generated', 'pdf_emailed', 'download_pdf_button', 'due_date')
     list_filter = ('status', 'pdf_generated', 'pdf_emailed', 'due_date')
     search_fields = ('invoice_number', 'customer__name', 'customer__email', 'customer__billing_address', 'service_address')
     readonly_fields = ('invoice_number', 'issue_date', 'created_at', 'customer_address', 'tax_amount', 'final_amount', 'last_reminder_sent')
@@ -435,12 +441,16 @@ class InvoiceAdmin(CustomerAddressMixin, ModelAdmin):
             'fields': ('subtotal', 'tax_rate', 'tax_amount', 'final_amount', 'status', 'paid_date', 'due_date'),
             'description': 'Enter the price before tax in Subtotal. The HST and the total are worked out when you save.',
         }),
+        ('Payment details', {
+            'fields': ('payment_method', 'paid_into_account', 'payment_reference'),
+            'description': 'Fill this in when you mark the invoice Paid. These details are copied to the income entry.',
+        }),
         ('System Timestamps', {'fields': ('issue_date', 'created_at', 'last_reminder_sent'), 'classes': ('collapse',)}),
     ]
 
 
 class TransactionAdmin(ModelAdmin):
-    list_display = ('date', 'transaction_type', 'merchant', 'category_group', 'category', 'description', 'amount', 'tax_amount', 'receipt_link')
+    list_display = ('date', 'transaction_type', 'merchant', 'category_group', 'category', 'description', 'payment_method', 'amount', 'tax_amount', 'receipt_link')
     list_filter = ('transaction_type', 'category', 'date')
     search_fields = ('merchant', 'category', 'description')
     ordering = ('-date', '-created_at')
@@ -451,6 +461,10 @@ class TransactionAdmin(ModelAdmin):
             'fields': ('transaction_type', 'date', 'merchant', 'category', 'description'),
         }),
         ('Amounts', {'fields': ('subtotal', 'tax_amount', 'amount')}),
+        ('Payment details', {
+            'fields': ('payment_method', 'paid_into_account', 'payment_reference'),
+            'description': 'How the money was received and where it went. Invoice payments copy these details from the invoice.',
+        }),
         ('Receipt', {
             'fields': ('receipt', 'read_receipt_button', 'receipt_preview'),
             'description': 'Choose a receipt photo, then press Read receipt. Review the suggested values before saving.',
@@ -468,6 +482,7 @@ class TransactionAdmin(ModelAdmin):
     invoice_managed_fields = (
         'transaction_type', 'date', 'merchant', 'category', 'description',
         'subtotal', 'tax_amount', 'amount',
+        'payment_method', 'paid_into_account', 'payment_reference',
     )
 
     def get_readonly_fields(self, request, obj=None):

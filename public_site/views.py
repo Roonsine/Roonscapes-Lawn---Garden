@@ -342,7 +342,6 @@ def home_page(request):
         service_property, _ = Property.objects.get_or_create(
             customer = customer,
             service_address = service_address,
-            defaults = {'label': service_address.splitlines()[0][:100]},
         )
 
         calculated_total = Decimal('0.00')
