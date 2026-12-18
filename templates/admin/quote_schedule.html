@@ -85,10 +85,14 @@
                             &middot; {{ job.get_requested_time_window_display }}
                         </td>
                         <td class="px-5 py-3 text-right whitespace-nowrap">
+                            {% if can_change_quotes %}
                             <a href="{% url 'admin:business_manager_quote_change' job.id %}"
                                class="inline-block bg-emerald-700 hover:bg-emerald-800 text-white font-bold py-1 px-3 rounded text-xs">
                                 Set time
                             </a>
+                            {% else %}
+                            <span class="text-xs text-slate-400">View only</span>
+                            {% endif %}
                         </td>
                     </tr>
                     {% endfor %}

@@ -86,6 +86,12 @@ UNFOLD = {
                 "title": "Money",
                 "items": [
                     {"title": "Invoices", "link": reverse_lazy("admin:business_manager_invoice_changelist"), "icon": "receipt_long"},
+                    {
+                        "title": "Overdue invoices",
+                        "link": reverse_lazy("admin:business_manager_invoice_overdue"),
+                        "icon": "notification_important",
+                        "permission": lambda request: request.user.has_perm("business_manager.view_invoice"),
+                    },
                     {"title": "Income & Expenses", "link": reverse_lazy("admin:business_manager_transaction_changelist"), "icon": "payments"},
                 ],
             },

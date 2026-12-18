@@ -47,7 +47,9 @@
                 <p class="text-sm text-slate-300 mt-1">Receipt-based expenses and income from paid invoices.</p>
             </div>
             <div class="flex gap-4 text-sm font-semibold">
+                {% if can_add_transaction %}
                 <a href="{{ transaction_add_url }}" class="text-emerald-300 hover:text-emerald-200">Add entry</a>
+                {% endif %}
                 <a href="{{ transaction_list_url }}" class="text-emerald-300 hover:text-emerald-200">View all</a>
             </div>
         </div>

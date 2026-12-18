@@ -13,6 +13,7 @@ from django.core.management.base import CommandError
 from django.test import SimpleTestCase, override_settings
 from django.test import TestCase
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group, Permission
 from django.core.exceptions import ValidationError
 from django.db.models import ProtectedError
 from django.urls import reverse
@@ -1042,3 +1043,319 @@ class BackupCommandTests(TestCase):
 
         self.assertIn("not available", err.getvalue())
         self.assertEqual(len(self.zips()), 1)
+
+
+class InvoiceReminderTests(TestCase):
+    def setUp(self):
+        user_model = get_user_model()
+        self.user = user_model.objects.create_superuser(
+            username="admin",
+            email="admin@example.com",
+            password="test-password",
+        )
+        self.client.force_login(self.user)
+        self.profile = BusinessProfile.load()
+        self.profile.business_name = "Roonscapes Lawn & Garden"
+        self.profile.email = "owner@example.com"
+        self.profile.phone = "519-555-0100"
+        self.profile.invoice_footer = "Pay by cash or e-transfer."
+        self.profile.save()
+        self.customer = Customer.objects.create(
+            name="Late Client",
+            email="late@example.com",
+        )
+        self.today = timezone.localdate()
+        self.overdue = Invoice.objects.create(
+            customer=self.customer,
+            due_date=self.today - datetime.timedelta(days=5),
+            subtotal=Decimal("120.50"),
+            status="unpaid",
+        )
+
+    def overdue_url(self):
+        return reverse("admin:business_manager_invoice_overdue")
+
+    def reminder_url(self, invoice):
+        return reverse("admin:business_manager_invoice_send_reminder", args=[invoice.pk])
+
+    def test_overdue_page_lists_only_unpaid_invoices_past_due_date(self):
+        newer = Invoice.objects.create(
+            customer=Customer.objects.create(name="Newer Client", email="newer@example.com"),
+            due_date=self.today - datetime.timedelta(days=2),
+            subtotal=Decimal("20.00"),
+            status="unpaid",
+        )
+        paid = Invoice.objects.create(
+            customer=Customer.objects.create(name="Paid Client", email="paid@example.com"),
+            due_date=self.today - datetime.timedelta(days=9),
+            subtotal=Decimal("50.00"),
+            status="paid",
+        )
+        future = Invoice.objects.create(
+            customer=Customer.objects.create(name="Future Client", email="future@example.com"),
+            due_date=self.today + datetime.timedelta(days=3),
+            subtotal=Decimal("30.00"),
+            status="unpaid",
+        )
+        cancelled = Invoice.objects.create(
+            customer=Customer.objects.create(name="Cancelled Client", email="cancelled@example.com"),
+            due_date=self.today - datetime.timedelta(days=4),
+            subtotal=Decimal("40.00"),
+            status="cancelled",
+        )
+
+        response = self.client.get(self.overdue_url())
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            [invoice.pk for invoice in response.context["invoices"]],
+            [self.overdue.pk, newer.pk],
+        )
+        self.assertEqual(response.context["total_owed"], Decimal("140.50"))
+        self.assertContains(response, self.overdue.invoice_number)
+        self.assertContains(response, newer.invoice_number)
+        self.assertContains(response, "5 days")
+        self.assertContains(response, "No reminder yet")
+        self.assertContains(response, "Send reminder", count=2)
+        self.assertNotContains(response, paid.invoice_number)
+        self.assertNotContains(response, future.invoice_number)
+        self.assertNotContains(response, cancelled.invoice_number)
+
+    @patch("business_manager.models.send_mail")
+    def test_send_reminder_emails_customer_and_saves_time(self, mock_send_mail):
+        response = self.client.post(self.reminder_url(self.overdue))
+
+        self.assertRedirects(response, self.overdue_url())
+        mock_send_mail.assert_called_once()
+        subject = mock_send_mail.call_args[0][0]
+        body = mock_send_mail.call_args[0][1]
+        self.assertIn(self.overdue.invoice_number, subject)
+        self.assertIn("Late Client", body)
+        self.assertIn(self.overdue.invoice_number, body)
+        self.assertIn("$120.50", body)
+        self.assertIn("5 days past due", body)
+        self.assertIn("Pay by cash or e-transfer.", body)
+        self.assertIn("519-555-0100", body)
+        self.assertEqual(mock_send_mail.call_args[0][3], ["late@example.com"])
+        self.overdue.refresh_from_db()
+        self.assertIsNotNone(self.overdue.last_reminder_sent)
+
+    @patch("business_manager.models.send_mail")
+    def test_reminder_uses_default_payment_note_when_footer_is_blank(self, mock_send_mail):
+        self.profile.invoice_footer = ""
+        self.profile.save()
+
+        self.overdue.send_payment_reminder()
+
+        body = mock_send_mail.call_args[0][1]
+        self.assertIn("Remit Payment via Interac e-Transfer", body)
+
+    @patch("business_manager.models.send_mail", side_effect=Exception("Mail is down"))
+    def test_failed_reminder_does_not_save_time(self, mock_send_mail):
+        response = self.client.post(self.reminder_url(self.overdue), follow=True)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "could not be sent")
+        self.overdue.refresh_from_db()
+        self.assertIsNone(self.overdue.last_reminder_sent)
+
+    @patch("business_manager.models.send_mail")
+    def test_get_to_reminder_url_does_not_send(self, mock_send_mail):
+        response = self.client.get(self.reminder_url(self.overdue))
+
+        self.assertEqual(response.status_code, 405)
+        mock_send_mail.assert_not_called()
+
+    @patch("business_manager.models.send_mail")
+    def test_reminder_is_blocked_when_invoice_is_not_overdue(self, mock_send_mail):
+        future = Invoice.objects.create(
+            customer=self.customer,
+            due_date=self.today + datetime.timedelta(days=2),
+            subtotal=Decimal("25.00"),
+            status="unpaid",
+        )
+        self.overdue.status = "paid"
+        self.overdue.save(update_fields=["status"])
+
+        for invoice in (future, self.overdue):
+            response = self.client.post(self.reminder_url(invoice), follow=True)
+            self.assertContains(response, "is not overdue")
+
+        mock_send_mail.assert_not_called()
+        future.refresh_from_db()
+        self.assertIsNone(future.last_reminder_sent)
+
+    @patch("business_manager.models.send_mail")
+    def test_staff_with_view_only_sees_page_but_cannot_send(self, mock_send_mail):
+        user_model = get_user_model()
+        viewer = user_model.objects.create_user(username="viewer", password="test-password", is_staff=True)
+        viewer.user_permissions.add(Permission.objects.get(codename="view_invoice"))
+        self.client.force_login(viewer)
+
+        response = self.client.get(self.overdue_url())
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, self.overdue.invoice_number)
+        self.assertNotContains(response, "Send reminder")
+        self.assertContains(response, "View only")
+
+        response = self.client.post(self.reminder_url(self.overdue))
+        self.assertEqual(response.status_code, 403)
+        mock_send_mail.assert_not_called()
+
+    def test_staff_without_invoice_permission_cannot_open_overdue_page(self):
+        user_model = get_user_model()
+        worker = user_model.objects.create_user(username="worker", password="test-password", is_staff=True)
+        self.client.force_login(worker)
+
+        response = self.client.get(self.overdue_url())
+
+        self.assertEqual(response.status_code, 403)
+
+
+class GuestGroupTests(TestCase):
+    def setUp(self):
+        user_model = get_user_model()
+        self.guest = user_model.objects.create_user(
+            username="guest",
+            password="test-password",
+            is_staff=True,
+        )
+        self.guest.groups.add(Group.objects.get(name="Guest"))
+        self.client.force_login(self.guest)
+        self.customer = Customer.objects.create(
+            name="Guest Client",
+            email="guest-client@example.com",
+            billing_address="1 Main St",
+        )
+        self.property = Property.objects.create(
+            customer=self.customer,
+            service_address="1 Main St",
+            label="Home",
+        )
+        self.quote = Quote.objects.create(
+            customer=self.customer,
+            property=self.property,
+            service_type="Lawn Maintenance",
+            estimated_total=Decimal("35.00"),
+            status="pending",
+        )
+        self.invoice = Invoice.objects.create(
+            customer=self.customer,
+            due_date=timezone.localdate() - datetime.timedelta(days=3),
+            subtotal=Decimal("35.00"),
+            status="unpaid",
+        )
+        self.transaction = Transaction.objects.create(
+            transaction_type="expense",
+            date=timezone.localdate(),
+            category="Fuel",
+            amount=Decimal("10.00"),
+        )
+
+    def test_guest_group_has_only_view_permissions_on_business_tables(self):
+        group = Group.objects.get(name="Guest")
+        codenames = set(group.permissions.values_list("codename", flat=True))
+
+        self.assertEqual(
+            codenames,
+            {"view_customer", "view_property", "view_quote", "view_invoice", "view_transaction"},
+        )
+
+    def test_guest_can_open_business_lists_and_view_pages(self):
+        for model in ("customer", "property", "quote", "invoice", "transaction"):
+            response = self.client.get(reverse(f"admin:business_manager_{model}_changelist"))
+            self.assertEqual(response.status_code, 200, model)
+
+        response = self.client.get(reverse("admin:business_manager_invoice_change", args=[self.invoice.pk]))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, self.invoice.invoice_number)
+        self.assertNotContains(response, reverse("admin:business_manager_invoice_delete", args=[self.invoice.pk]))
+        self.assertNotContains(response, reverse("admin:business_manager_invoice_add"))
+
+        response = self.client.get(reverse("admin:business_manager_invoice_overdue"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, self.invoice.invoice_number)
+        self.assertNotContains(response, "Send reminder")
+
+    def test_guest_cannot_add_change_or_delete_records(self):
+        for model in ("customer", "property", "quote", "invoice", "transaction"):
+            response = self.client.get(reverse(f"admin:business_manager_{model}_add"))
+            self.assertEqual(response.status_code, 403, model)
+
+        response = self.client.post(
+            reverse("admin:business_manager_invoice_change", args=[self.invoice.pk]),
+            {
+                "customer": self.customer.pk,
+                "due_date": self.invoice.due_date.isoformat(),
+                "subtotal": "999.00",
+                "tax_rate": "0.00",
+                "status": "unpaid",
+            },
+        )
+        self.assertEqual(response.status_code, 403)
+        self.invoice.refresh_from_db()
+        self.assertEqual(self.invoice.subtotal, Decimal("35.00"))
+
+        response = self.client.post(
+            reverse("admin:business_manager_invoice_delete", args=[self.invoice.pk]),
+            {"post": "yes"},
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertTrue(Invoice.objects.filter(pk=self.invoice.pk).exists())
+
+    @patch.object(Invoice, "send_billing_email")
+    def test_guest_cannot_run_bulk_invoice_email_action(self, mock_email):
+        response = self.client.post(
+            reverse("admin:business_manager_invoice_changelist"),
+            {"action": "email_selected_invoices", "_selected_action": [self.invoice.pk]},
+        )
+
+        self.assertIn(response.status_code, (200, 302))
+        mock_email.assert_not_called()
+        self.invoice.refresh_from_db()
+        self.assertFalse(self.invoice.pdf_emailed)
+
+    def test_guest_cannot_convert_quotes_to_invoices(self):
+        response = self.client.post(
+            reverse("admin:business_manager_quote_changelist"),
+            {"action": "convert_quotes_to_invoices", "_selected_action": [self.quote.pk]},
+        )
+
+        self.assertIn(response.status_code, (200, 302))
+        self.quote.refresh_from_db()
+        self.assertEqual(self.quote.status, "pending")
+        self.assertFalse(Invoice.objects.filter(originating_quote=self.quote).exists())
+
+    def test_guest_dashboard_and_schedule_hide_change_links(self):
+        response = self.client.get(reverse("admin:index"))
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, "Add entry")
+        self.assertNotContains(response, reverse("admin:auth_user_changelist"))
+        self.assertNotContains(response, reverse("admin:auth_group_changelist"))
+
+        response = self.client.get(reverse("admin:business_manager_quote_schedule"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, self.customer.name)
+        self.assertNotContains(response, "Set time")
+        self.assertContains(response, "View only")
+
+    @patch("business_manager.admin.extract_receipt_image")
+    def test_guest_cannot_read_receipt_or_mark_pdf_generated(self, mock_ocr):
+        receipt = SimpleUploadedFile("receipt.png", b"receipt image", content_type="image/png")
+        response = self.client.post(
+            reverse("admin:business_manager_transaction_receipt_ocr"),
+            {"receipt": receipt},
+        )
+        self.assertEqual(response.status_code, 403)
+        mock_ocr.assert_not_called()
+
+        response = self.client.get(
+            reverse("admin:business_manager_transaction_change", args=[self.transaction.pk])
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, 'id="read-receipt-button"')
+
+        response = self.client.get(reverse("download_invoice_pdf", args=[self.invoice.pk]))
+        self.assertEqual(response.status_code, 200)
+        self.invoice.refresh_from_db()
+        self.assertFalse(self.invoice.pdf_generated)

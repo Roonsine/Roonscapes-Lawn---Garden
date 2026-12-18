@@ -27,8 +27,8 @@ def download_invoice_pdf(request, invoice_id):
     pisa.CreatePDF(io.BytesIO(html_string.encode("utf-8")), dest=pdf_buffer)
     pdf_buffer.seek(0)
     
-    # Toggle generated marker to True upon download access request execution
-    if not invoice.pdf_generated:
+    # Mark the PDF as generated only when the user is allowed to change invoices.
+    if not invoice.pdf_generated and request.user.has_perm('business_manager.change_invoice'):
         invoice.pdf_generated = True
         invoice.save()
 

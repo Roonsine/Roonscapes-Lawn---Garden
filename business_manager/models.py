@@ -3,9 +3,10 @@ import datetime
 import io
 import math
 from decimal import Decimal, ROUND_HALF_UP
+from django.conf import settings
 from django.db import models, transaction
 from django.core.validators import FileExtensionValidator, MaxValueValidator, MinValueValidator
-from django.core.mail import EmailMessage
+from django.core.mail import EmailMessage, send_mail
 from django.core.exceptions import ValidationError
 from django.template.loader import render_to_string
 from xhtml2pdf import pisa
@@ -13,6 +14,9 @@ from django.utils import timezone
 from django.utils.deconstruct import deconstructible
 
 from .storage import PrivateReceiptStorage
+
+# Payment line used on invoices and reminders when the business profile footer is blank.
+DEFAULT_PAYMENT_NOTE = 'Remit Payment via Interac e-Transfer to: Roonsine@roonscapeslawngarden.com'
 
 
 @deconstructible
@@ -372,6 +376,12 @@ class Invoice(models.Model):
     # Tracking fields for pdf management
     pdf_generated = models.BooleanField(default=False, verbose_name="PDF Generated")
     pdf_emailed = models.BooleanField(default=False, verbose_name="Emailed to Client")
+    last_reminder_sent = models.DateTimeField(
+        null=True,
+        blank=True,
+        editable=False,
+        verbose_name='Last reminder sent',
+    )
 
     def save(self, *args, **kwargs):
             if self.status == 'paid' and self.paid_date is None:
@@ -548,6 +558,47 @@ class Invoice(models.Model):
         self.pdf_generated = True
         self.pdf_emailed = True
         self.save()
+
+    def payment_note(self):
+        """Return the payment note shown on the invoice, or the default e-transfer line."""
+        profile = BusinessProfile.load()
+        return (profile.invoice_footer or '').strip() or DEFAULT_PAYMENT_NOTE
+
+    def send_payment_reminder(self):
+        """Email the customer a short reminder that this invoice is past due."""
+        profile = BusinessProfile.load()
+        business_name = profile.business_name or 'Roonscapes Lawn & Garden'
+        days_overdue = (timezone.localdate() - self.due_date).days
+        day_word = 'day' if days_overdue == 1 else 'days'
+        subject = f"Payment reminder: Invoice {self.invoice_number} from {business_name}"
+        lines = [
+            f"Hello {self.customer.name},",
+            "",
+            f"This is a friendly reminder that invoice {self.invoice_number} is now {days_overdue} {day_word} past due.",
+            "",
+            f"Invoice number: {self.invoice_number}",
+            f"Amount due: ${self.final_amount:,.2f}",
+            f"Due date: {self.due_date:%b} {self.due_date.day}, {self.due_date.year}",
+            "",
+            self.payment_note(),
+        ]
+        contact = []
+        if profile.phone:
+            contact.append(f"call {profile.phone}")
+        if profile.email:
+            contact.append(f"email {profile.email}")
+        if contact:
+            lines.extend(['', 'If you have any questions, ' + ' or '.join(contact) + '.'])
+        lines.extend(['', 'Thank you,', business_name])
+        send_mail(
+            subject,
+            '\n'.join(lines),
+            settings.DEFAULT_FROM_EMAIL,
+            [self.customer.email],
+            fail_silently=False,
+        )
+        self.last_reminder_sent = timezone.now()
+        self.save(update_fields=['last_reminder_sent'])
 
 
 def invoice_number_value(text):

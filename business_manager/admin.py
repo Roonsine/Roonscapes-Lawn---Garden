@@ -1,8 +1,11 @@
+import logging
 import mimetypes
 import datetime
+from decimal import Decimal
 from django import forms
 from django.contrib import admin
 from django.contrib import messages
+from django.core.exceptions import PermissionDenied
 from django.http import FileResponse, HttpResponseNotAllowed, HttpResponseNotFound, JsonResponse
 from django.db.models import Sum
 from django.shortcuts import get_object_or_404, redirect, render
@@ -16,6 +19,8 @@ from django.utils import timezone
 # Import your database tables directly from models.py
 from .models import BusinessProfile, Customer, Property, Quote, Invoice, Transaction, category_group_for
 from .receipt_ocr import OCRUnavailable, ReceiptOCRError, extract_receipt_image
+
+logger = logging.getLogger(__name__)
 
 # ========================================================
 # 1. MODEL DASHBOARDS & AUTOMATION UTILITIES
@@ -275,10 +280,11 @@ class QuoteAdmin(CustomerAddressMixin, ModelAdmin):
             'days': days,
             'waiting': waiting,
             'horizon': horizon,
+            'can_change_quotes': self.has_change_permission(request),
         }
         return render(request, 'admin/quote_schedule.html', context)
 
-    @admin.action(description="Convert selected pending quotes to unpaid invoices")
+    @admin.action(description="Convert selected pending quotes to unpaid invoices", permissions=['change'])
     def convert_quotes_to_invoices(self, request, queryset):
         """Batch processes selected pending customer estimates into official unpaid bills."""
         pending_quotes = queryset.filter(status='pending')
@@ -308,7 +314,7 @@ class InvoiceAdmin(CustomerAddressMixin, ModelAdmin):
     list_display = ('invoice_number', 'customer', 'final_amount', 'status', 'paid_date', 'pdf_generated', 'pdf_emailed', 'download_pdf_button', 'due_date')
     list_filter = ('status', 'pdf_generated', 'pdf_emailed', 'due_date')
     search_fields = ('invoice_number', 'customer__name', 'customer__email', 'customer__billing_address', 'service_address')
-    readonly_fields = ('invoice_number', 'issue_date', 'created_at', 'customer_address', 'tax_amount', 'final_amount')
+    readonly_fields = ('invoice_number', 'issue_date', 'created_at', 'customer_address', 'tax_amount', 'final_amount', 'last_reminder_sent')
     ordering = ('-issue_date',)
 
     def get_changeform_initial_data(self, request):
@@ -341,7 +347,75 @@ class InvoiceAdmin(CustomerAddressMixin, ModelAdmin):
             perms_needed.add('invoices that were emailed to a customer')
         return deleted_objects, model_count, perms_needed, protected
 
-    @admin.action(description="Email selected invoices to customers")
+    def get_urls(self):
+        custom_urls = [
+            path(
+                'overdue/',
+                self.admin_site.admin_view(self.overdue_view),
+                name='business_manager_invoice_overdue',
+            ),
+            path(
+                'overdue/<int:invoice_id>/send-reminder/',
+                self.admin_site.admin_view(self.send_reminder_view),
+                name='business_manager_invoice_send_reminder',
+            ),
+        ]
+        return custom_urls + super().get_urls()
+
+    def overdue_view(self, request):
+        """Show unpaid invoices whose due date has passed, oldest first."""
+        if not self.has_view_permission(request):
+            raise PermissionDenied
+        today = timezone.localdate()
+        invoices = list(
+            Invoice.objects.select_related('customer')
+            .filter(status='unpaid', due_date__lt=today)
+            .order_by('due_date', 'invoice_number')
+        )
+        for invoice in invoices:
+            invoice.days_overdue = (today - invoice.due_date).days
+        total_owed = sum((invoice.final_amount for invoice in invoices), Decimal('0.00'))
+        context = {
+            **self.admin_site.each_context(request),
+            'title': 'Overdue invoices',
+            'invoices': invoices,
+            'total_owed': total_owed,
+            'can_send': self.has_change_permission(request),
+        }
+        return render(request, 'admin/invoice_overdue.html', context)
+
+    def send_reminder_view(self, request, invoice_id):
+        """Send one payment reminder email, then return to the overdue list."""
+        if request.method != 'POST':
+            return HttpResponseNotAllowed(['POST'])
+        if not self.has_change_permission(request):
+            raise PermissionDenied
+        invoice = get_object_or_404(Invoice.objects.select_related('customer'), pk=invoice_id)
+        if invoice.status != 'unpaid' or invoice.due_date >= timezone.localdate():
+            self.message_user(
+                request,
+                f"Invoice {invoice.invoice_number} is not overdue, so no reminder was sent.",
+                messages.WARNING,
+            )
+            return redirect('admin:business_manager_invoice_overdue')
+        try:
+            invoice.send_payment_reminder()
+        except Exception:
+            logger.exception('Could not send the payment reminder for %s', invoice.invoice_number)
+            self.message_user(
+                request,
+                f"The reminder for {invoice.invoice_number} could not be sent. Check the mail settings and try again.",
+                messages.ERROR,
+            )
+        else:
+            self.message_user(
+                request,
+                f"Reminder sent to {invoice.customer.email} for {invoice.invoice_number}.",
+                messages.SUCCESS,
+            )
+        return redirect('admin:business_manager_invoice_overdue')
+
+    @admin.action(description="Email selected invoices to customers", permissions=['change'])
     def email_selected_invoices(self, request, queryset):
         """Batch triggers individual outbound email notifications with PDF spreadsheet attachments."""
         sent_count = 0
@@ -361,7 +435,7 @@ class InvoiceAdmin(CustomerAddressMixin, ModelAdmin):
             'fields': ('subtotal', 'tax_rate', 'tax_amount', 'final_amount', 'status', 'paid_date', 'due_date'),
             'description': 'Enter the price before tax in Subtotal. The HST and the total are worked out when you save.',
         }),
-        ('System Timestamps', {'fields': ('issue_date', 'created_at'), 'classes': ('collapse',)}),
+        ('System Timestamps', {'fields': ('issue_date', 'created_at', 'last_reminder_sent'), 'classes': ('collapse',)}),
     ]
 
 
@@ -413,6 +487,22 @@ class TransactionAdmin(ModelAdmin):
             context['show_delete'] = False
         return super().render_change_form(request, context, add, change, form_url, obj)
 
+    def get_fieldsets(self, request, obj=None):
+        """Hide the Read receipt button from view-only users."""
+        fieldsets = super().get_fieldsets(request, obj)
+        if self.has_change_permission(request, obj):
+            return fieldsets
+        trimmed = []
+        for title, options in fieldsets:
+            if 'read_receipt_button' in options.get('fields', ()):
+                options = {
+                    **options,
+                    'fields': [f for f in options['fields'] if f != 'read_receipt_button'],
+                    'description': 'Receipt and photo on file.',
+                }
+            trimmed.append((title, options))
+        return trimmed
+
     def get_urls(self):
         custom_urls = [
             path(
@@ -441,6 +531,8 @@ class TransactionAdmin(ModelAdmin):
     def receipt_ocr_view(self, request):
         if request.method != 'POST':
             return HttpResponseNotAllowed(['POST'])
+        if not self.has_change_permission(request):
+            raise PermissionDenied
 
         receipt = request.FILES.get('receipt')
         if receipt is None:
@@ -576,6 +668,7 @@ def dashboard_callback(request, context):
         "transaction_add_url": reverse('admin:business_manager_transaction_add'),
         "transaction_list_url": reverse('admin:business_manager_transaction_changelist'),
         "schedule_url": reverse('admin:business_manager_quote_schedule'),
+        "can_add_transaction": request.user.has_perm('business_manager.add_transaction'),
     })
     
     return context

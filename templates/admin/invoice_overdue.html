@@ -1,0 +1,67 @@
+{% extends "admin/base_site.html" %}
+
+{% block content %}
+<div class="p-6 max-w-6xl mx-auto">
+    <div class="mb-6">
+        <p class="text-sm text-gray-600 dark:text-gray-400">
+            Unpaid invoices whose due date has passed. Oldest due date comes first.
+        </p>
+    </div>
+
+    <section class="bg-slate-800 rounded-xl border border-slate-700 shadow-sm overflow-hidden">
+        <h2 class="px-5 py-3 text-sm font-bold uppercase tracking-wider text-amber-300 bg-slate-900 border-b border-slate-700">
+            Overdue invoices ({{ invoices|length }}) &middot; Total owed: ${{ total_owed|floatformat:2 }}
+        </h2>
+        {% if invoices %}
+        <div class="overflow-x-auto">
+            <table class="w-full text-sm text-left">
+                <thead class="text-xs uppercase tracking-wide text-slate-300 bg-slate-900">
+                    <tr>
+                        <th scope="col" class="px-5 py-3">Invoice</th>
+                        <th scope="col" class="px-5 py-3">Customer</th>
+                        <th scope="col" class="px-5 py-3">Amount</th>
+                        <th scope="col" class="px-5 py-3">Due date</th>
+                        <th scope="col" class="px-5 py-3">Days late</th>
+                        <th scope="col" class="px-5 py-3">Last reminder</th>
+                        <th scope="col" class="px-5 py-3 text-right">Reminder</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-700">
+                    {% for invoice in invoices %}
+                    <tr class="text-slate-100">
+                        <td class="px-5 py-3 whitespace-nowrap">
+                            <a href="{% url 'admin:business_manager_invoice_change' invoice.id %}" class="text-emerald-300 hover:text-emerald-200">{{ invoice.invoice_number }}</a>
+                        </td>
+                        <td class="px-5 py-3">
+                            <a href="{% url 'admin:business_manager_invoice_change' invoice.id %}" class="text-emerald-300 hover:text-emerald-200">{{ invoice.customer.name }}</a>
+                            <div class="text-xs text-slate-400">{{ invoice.customer.email }}</div>
+                        </td>
+                        <td class="px-5 py-3 whitespace-nowrap">${{ invoice.final_amount|floatformat:2 }}</td>
+                        <td class="px-5 py-3 whitespace-nowrap">{{ invoice.due_date|date:"M j, Y" }}</td>
+                        <td class="px-5 py-3 whitespace-nowrap">{{ invoice.days_overdue }} day{{ invoice.days_overdue|pluralize }}</td>
+                        <td class="px-5 py-3 whitespace-nowrap">
+                            {% if invoice.last_reminder_sent %}{{ invoice.last_reminder_sent|date:"M j, Y, g:i a" }}{% else %}No reminder yet{% endif %}
+                        </td>
+                        <td class="px-5 py-3 text-right whitespace-nowrap">
+                            {% if can_send %}
+                            <form method="post" action="{% url 'admin:business_manager_invoice_send_reminder' invoice.id %}" class="inline">
+                                {% csrf_token %}
+                                <button type="submit" class="inline-block bg-emerald-700 hover:bg-emerald-800 text-white font-bold py-1 px-3 rounded text-xs">
+                                    Send reminder
+                                </button>
+                            </form>
+                            {% else %}
+                            <span class="text-slate-400">View only</span>
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <p class="p-5 text-sm text-slate-300">No overdue invoices. All unpaid bills are still within their due date.</p>
+        {% endif %}
+    </section>
+</div>
+{% endblock %}
