@@ -111,14 +111,105 @@ class BusinessProfileAdmin(ModelAdmin):
 
 
 class CustomerAdmin(ModelAdmin):
-    list_display = ('name', 'email', 'phone', 'billing_address', 'property_count', 'created_at')
+    list_display = ('name', 'email', 'phone', 'billing_address', 'property_count', 'created_at', 'overview_link')
     search_fields = ('name', 'email', 'phone', 'billing_address', 'properties__service_address')
     list_per_page = 25
     inlines = [PropertyInline]
+    readonly_fields = ('overview_link',)
+    fieldsets = [
+        ('Customer details', {
+            'fields': ('overview_link', 'name', 'email', 'phone', 'billing_address', 'notes'),
+        }),
+    ]
 
     @admin.display(description='Properties')
     def property_count(self, obj):
         return obj.properties.count()
+
+    @admin.display(description='Overview')
+    def overview_link(self, obj):
+        if not obj or not obj.pk:
+            return 'Save this customer first to open the overview.'
+        url = reverse('admin:business_manager_customer_overview', args=[obj.pk])
+        return format_html(
+            '<a href="{}" class="inline-block bg-emerald-700 hover:bg-emerald-800 text-white font-bold py-1 px-3 rounded text-xs">'
+            'Open overview</a>',
+            url,
+        )
+
+    def get_urls(self):
+        custom_urls = [
+            path(
+                '<int:customer_id>/overview/',
+                self.admin_site.admin_view(self.overview_view),
+                name='business_manager_customer_overview',
+            ),
+        ]
+        return custom_urls + super().get_urls()
+
+    def overview_view(self, request, customer_id):
+        """Show one customer's details, quotes, jobs, invoices and notes in one place."""
+        if not self.has_view_permission(request):
+            raise PermissionDenied
+        customer = get_object_or_404(Customer, pk=customer_id)
+        can_change = self.has_change_permission(request, customer)
+
+        if request.method == 'POST':
+            if not can_change:
+                raise PermissionDenied
+            customer.notes = (request.POST.get('notes') or '').strip()
+            customer.save(update_fields=['notes'])
+            self.message_user(request, 'Customer notes saved.', messages.SUCCESS)
+            return redirect('admin:business_manager_customer_overview', customer_id=customer.pk)
+
+        today = timezone.localdate()
+        now = timezone.now()
+        properties = list(customer.properties.all().order_by('label'))
+        quotes = list(customer.quotes.select_related('property').order_by('-created_at', '-id'))
+        scheduled_jobs = list(
+            customer.quotes.select_related('property')
+            .filter(scheduled_start__isnull=False)
+            .order_by('scheduled_start', 'id')
+        )
+        jobs = [job for job in scheduled_jobs if job.scheduled_start >= now] + [
+            job for job in reversed(scheduled_jobs) if job.scheduled_start < now
+        ]
+        invoices = list(customer.invoices.order_by('-issue_date', '-id'))
+        for invoice in invoices:
+            invoice.is_overdue = invoice.status == 'unpaid' and invoice.due_date < today
+
+        amount_owed = customer.invoices.filter(status='unpaid').aggregate(
+            total=Sum('final_amount')
+        )['total'] or Decimal('0.00')
+        overdue_amount = customer.invoices.filter(
+            status='unpaid', due_date__lt=today
+        ).aggregate(total=Sum('final_amount'))['total'] or Decimal('0.00')
+        open_quotes_count = customer.quotes.filter(status='pending').count()
+        can_view_quotes = (
+            request.user.has_perm('business_manager.view_quote')
+            or request.user.has_perm('business_manager.change_quote')
+        )
+        can_view_invoices = (
+            request.user.has_perm('business_manager.view_invoice')
+            or request.user.has_perm('business_manager.change_invoice')
+        )
+        context = {
+            **self.admin_site.each_context(request),
+            'title': f'Overview: {customer.name}',
+            'customer': customer,
+            'properties': properties,
+            'quotes': quotes,
+            'jobs': jobs,
+            'invoices': invoices,
+            'amount_owed': amount_owed,
+            'overdue_amount': overdue_amount,
+            'open_quotes_count': open_quotes_count,
+            'can_edit_notes': can_change,
+            'can_change_customer': can_change,
+            'can_view_quotes': can_view_quotes,
+            'can_view_invoices': can_view_invoices,
+        }
+        return render(request, 'admin/customer_overview.html', context)
 
     def has_delete_permission(self, request, obj=None):
         """A customer with an emailed bill stays, because the bill and its number must stay."""

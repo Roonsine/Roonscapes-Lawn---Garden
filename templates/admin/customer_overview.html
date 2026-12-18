@@ -1,0 +1,224 @@
+{% extends "admin/base_site.html" %}
+
+{% block content %}
+<div class="p-6 max-w-6xl mx-auto">
+    <div class="flex flex-wrap items-start justify-between gap-4 mb-6">
+        <div>
+            <h1 class="text-2xl font-bold text-gray-900 dark:text-white">{{ customer.name }}</h1>
+            <p class="text-sm text-gray-600 dark:text-gray-400">
+                {{ customer.email }}{% if customer.phone %} &middot; {{ customer.phone }}{% endif %}
+            </p>
+            <p class="text-sm text-gray-600 dark:text-gray-400 whitespace-pre-line">{% if customer.billing_address %}Billing: {{ customer.billing_address }}{% else %}No billing address{% endif %}</p>
+        </div>
+        <div class="flex flex-wrap gap-2">
+            {% if can_change_customer %}
+            <a href="{% url 'admin:business_manager_customer_change' customer.id %}"
+               class="inline-block bg-emerald-700 hover:bg-emerald-800 text-white font-bold py-1 px-3 rounded text-xs">
+                Edit customer
+            </a>
+            {% endif %}
+            <a href="{% url 'admin:business_manager_customer_changelist' %}"
+               class="inline-block bg-slate-700 hover:bg-slate-600 text-white font-bold py-1 px-3 rounded text-xs">
+                All customers
+            </a>
+        </div>
+    </div>
+
+    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
+        <div class="bg-slate-800 rounded-xl border border-slate-700 shadow-sm p-5">
+            <p class="text-xs uppercase tracking-wide text-slate-400">Amount owed</p>
+            <p class="text-2xl font-bold text-slate-100 mt-1">${{ amount_owed|floatformat:2 }}</p>
+        </div>
+        <div class="bg-slate-800 rounded-xl border border-slate-700 shadow-sm p-5">
+            <p class="text-xs uppercase tracking-wide text-slate-400">Overdue</p>
+            <p class="text-2xl font-bold text-amber-300 mt-1">${{ overdue_amount|floatformat:2 }}</p>
+        </div>
+        <div class="bg-slate-800 rounded-xl border border-slate-700 shadow-sm p-5">
+            <p class="text-xs uppercase tracking-wide text-slate-400">Open quotes</p>
+            <p class="text-2xl font-bold text-slate-100 mt-1">{{ open_quotes_count }}</p>
+        </div>
+    </div>
+
+    <section class="bg-slate-800 rounded-xl border border-slate-700 shadow-sm overflow-hidden mb-6">
+        <h2 class="px-5 py-3 text-sm font-bold uppercase tracking-wider text-emerald-300 bg-slate-900 border-b border-slate-700">
+            Properties ({{ properties|length }})
+        </h2>
+        {% if properties %}
+        <div class="overflow-x-auto">
+            <table class="w-full text-sm text-left">
+                <thead class="text-xs uppercase tracking-wide text-slate-300 bg-slate-900">
+                    <tr>
+                        <th scope="col" class="px-5 py-3">Label</th>
+                        <th scope="col" class="px-5 py-3">Service address</th>
+                        <th scope="col" class="px-5 py-3">Estimated size</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-700">
+                    {% for property in properties %}
+                    <tr class="text-slate-100">
+                        <td class="px-5 py-3">{{ property.label }}</td>
+                        <td class="px-5 py-3 whitespace-pre-line">{{ property.service_address }}</td>
+                        <td class="px-5 py-3 whitespace-nowrap">{% if property.estimated_square_footage %}{{ property.estimated_square_footage }} sq ft{% else %}&mdash;{% endif %}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <p class="p-5 text-sm text-slate-300">No properties yet.</p>
+        {% endif %}
+    </section>
+
+    <section class="bg-slate-800 rounded-xl border border-slate-700 shadow-sm overflow-hidden mb-6">
+        <h2 class="px-5 py-3 text-sm font-bold uppercase tracking-wider text-emerald-300 bg-slate-900 border-b border-slate-700">
+            Notes
+        </h2>
+        {% if can_edit_notes %}
+        <form method="post" class="p-5 space-y-3">
+            {% csrf_token %}
+            <textarea name="notes" rows="4" class="w-full rounded-lg border border-slate-600 bg-slate-900 text-slate-100 p-3 text-sm">{{ customer.notes }}</textarea>
+            <button type="submit" class="inline-block bg-emerald-700 hover:bg-emerald-800 text-white font-bold py-1 px-3 rounded text-xs">
+                Save notes
+            </button>
+        </form>
+        {% else %}
+        <div class="p-5 text-sm text-slate-100 whitespace-pre-line">{% if customer.notes %}{{ customer.notes }}{% else %}<span class="text-slate-400">No notes yet.</span>{% endif %}</div>
+        {% endif %}
+    </section>
+
+    <section class="bg-slate-800 rounded-xl border border-slate-700 shadow-sm overflow-hidden mb-6">
+        <h2 class="px-5 py-3 text-sm font-bold uppercase tracking-wider text-emerald-300 bg-slate-900 border-b border-slate-700">
+            Quotes ({{ quotes|length }})
+        </h2>
+        {% if quotes %}
+        <div class="overflow-x-auto">
+            <table class="w-full text-sm text-left">
+                <thead class="text-xs uppercase tracking-wide text-slate-300 bg-slate-900">
+                    <tr>
+                        <th scope="col" class="px-5 py-3">Quote</th>
+                        <th scope="col" class="px-5 py-3">Date</th>
+                        <th scope="col" class="px-5 py-3">Service</th>
+                        <th scope="col" class="px-5 py-3">Property</th>
+                        <th scope="col" class="px-5 py-3">Estimate</th>
+                        <th scope="col" class="px-5 py-3">Status</th>
+                        <th scope="col" class="px-5 py-3">Notes</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-700">
+                    {% for quote in quotes %}
+                    <tr class="text-slate-100">
+                        <td class="px-5 py-3 whitespace-nowrap">
+                            {% if can_view_quotes %}
+                            <a href="{% url 'admin:business_manager_quote_change' quote.id %}" class="text-emerald-300 hover:text-emerald-200">#{{ quote.id }}</a>
+                            {% else %}#{{ quote.id }}{% endif %}
+                        </td>
+                        <td class="px-5 py-3 whitespace-nowrap">{{ quote.created_at|date:"M j, Y" }}</td>
+                        <td class="px-5 py-3">{{ quote.service_type }}</td>
+                        <td class="px-5 py-3">{{ quote.property.label|default:"—" }}</td>
+                        <td class="px-5 py-3 whitespace-nowrap">${{ quote.estimated_total|floatformat:2 }}</td>
+                        <td class="px-5 py-3 whitespace-nowrap">{{ quote.get_status_display }}</td>
+                        <td class="px-5 py-3 whitespace-pre-line">{{ quote.notes|default:"—" }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <p class="p-5 text-sm text-slate-300">No quotes yet.</p>
+        {% endif %}
+    </section>
+
+    <section class="bg-slate-800 rounded-xl border border-slate-700 shadow-sm overflow-hidden mb-6">
+        <h2 class="px-5 py-3 text-sm font-bold uppercase tracking-wider text-emerald-300 bg-slate-900 border-b border-slate-700">
+            Jobs ({{ jobs|length }})
+        </h2>
+        {% if jobs %}
+        <div class="overflow-x-auto">
+            <table class="w-full text-sm text-left">
+                <thead class="text-xs uppercase tracking-wide text-slate-300 bg-slate-900">
+                    <tr>
+                        <th scope="col" class="px-5 py-3">Date and time</th>
+                        <th scope="col" class="px-5 py-3">Quote</th>
+                        <th scope="col" class="px-5 py-3">Service</th>
+                        <th scope="col" class="px-5 py-3">Property</th>
+                        <th scope="col" class="px-5 py-3">Job status</th>
+                        <th scope="col" class="px-5 py-3">Job notes</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-700">
+                    {% for job in jobs %}
+                    <tr class="text-slate-100">
+                        <td class="px-5 py-3 whitespace-nowrap">
+                            {{ job.scheduled_start|date:"M j, Y, g:i A" }}{% if job.scheduled_end %} to {{ job.scheduled_end|date:"g:i A" }}{% endif %}
+                        </td>
+                        <td class="px-5 py-3 whitespace-nowrap">
+                            {% if can_view_quotes %}
+                            <a href="{% url 'admin:business_manager_quote_change' job.id %}" class="text-emerald-300 hover:text-emerald-200">#{{ job.id }}</a>
+                            {% else %}#{{ job.id }}{% endif %}
+                        </td>
+                        <td class="px-5 py-3">{{ job.service_type }}</td>
+                        <td class="px-5 py-3">{{ job.property.label|default:"—" }}</td>
+                        <td class="px-5 py-3 whitespace-nowrap">
+                            <span class="font-semibold {% if job.job_status == 'done' %}text-emerald-300{% elif job.job_status == 'cancelled' or job.job_status == 'no_show' %}text-red-300{% else %}text-slate-100{% endif %}">{{ job.get_job_status_display }}</span>
+                        </td>
+                        <td class="px-5 py-3 whitespace-pre-line">{{ job.job_notes|default:"—" }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <p class="p-5 text-sm text-slate-300">No jobs yet.</p>
+        {% endif %}
+    </section>
+
+    <section class="bg-slate-800 rounded-xl border border-slate-700 shadow-sm overflow-hidden">
+        <h2 class="px-5 py-3 text-sm font-bold uppercase tracking-wider text-amber-300 bg-slate-900 border-b border-slate-700">
+            Invoices ({{ invoices|length }})
+        </h2>
+        {% if invoices %}
+        <div class="overflow-x-auto">
+            <table class="w-full text-sm text-left">
+                <thead class="text-xs uppercase tracking-wide text-slate-300 bg-slate-900">
+                    <tr>
+                        <th scope="col" class="px-5 py-3">Invoice</th>
+                        <th scope="col" class="px-5 py-3">Issued</th>
+                        <th scope="col" class="px-5 py-3">Due</th>
+                        <th scope="col" class="px-5 py-3">Amount</th>
+                        <th scope="col" class="px-5 py-3">Status</th>
+                        <th scope="col" class="px-5 py-3">Paid date</th>
+                        <th scope="col" class="px-5 py-3">Payment method</th>
+                        <th scope="col" class="px-5 py-3">Paid into account</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-700">
+                    {% for invoice in invoices %}
+                    <tr class="text-slate-100">
+                        <td class="px-5 py-3 whitespace-nowrap">
+                            {% if can_view_invoices %}
+                            <a href="{% url 'admin:business_manager_invoice_change' invoice.id %}" class="text-emerald-300 hover:text-emerald-200">{{ invoice.invoice_number }}</a>
+                            {% else %}{{ invoice.invoice_number }}{% endif %}
+                        </td>
+                        <td class="px-5 py-3 whitespace-nowrap">{{ invoice.issue_date|date:"M j, Y" }}</td>
+                        <td class="px-5 py-3 whitespace-nowrap">
+                            {{ invoice.due_date|date:"M j, Y" }}
+                            {% if invoice.is_overdue %}
+                            <span class="ml-2 inline-block rounded bg-amber-400 text-slate-900 text-xs font-bold px-2 py-0.5">Overdue</span>
+                            {% endif %}
+                        </td>
+                        <td class="px-5 py-3 whitespace-nowrap">${{ invoice.final_amount|floatformat:2 }}</td>
+                        <td class="px-5 py-3 whitespace-nowrap">{{ invoice.get_status_display }}</td>
+                        <td class="px-5 py-3 whitespace-nowrap">{% if invoice.paid_date %}{{ invoice.paid_date|date:"M j, Y" }}{% else %}&mdash;{% endif %}</td>
+                        <td class="px-5 py-3 whitespace-nowrap">{% if invoice.payment_method %}{{ invoice.get_payment_method_display }}{% else %}&mdash;{% endif %}</td>
+                        <td class="px-5 py-3">{{ invoice.paid_into_account|default:"—" }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <p class="p-5 text-sm text-slate-300">No invoices yet.</p>
+        {% endif %}
+    </section>
+</div>
+{% endblock %}

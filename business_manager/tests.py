@@ -1529,3 +1529,216 @@ class GuestGroupTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.invoice.refresh_from_db()
         self.assertFalse(self.invoice.pdf_generated)
+
+
+class CustomerOverviewTests(TestCase):
+    def setUp(self):
+        user_model = get_user_model()
+        self.user = user_model.objects.create_superuser(
+            username="admin",
+            email="admin@example.com",
+            password="test-password",
+        )
+        self.client.force_login(self.user)
+        self.today = timezone.localdate()
+        self.now = timezone.now()
+        self.customer = Customer.objects.create(
+            name="Overview Client",
+            email="overview@example.com",
+            phone="519-555-0111",
+            billing_address="1 Billing Rd, Chatham",
+            notes="Gate code 1234.",
+        )
+        self.property = Property.objects.create(
+            customer=self.customer,
+            label="Main home",
+            service_address="12 Oak St, Chatham",
+            estimated_square_footage=5000,
+        )
+        self.pending_quote = Quote.objects.create(
+            customer=self.customer,
+            property=self.property,
+            service_type="Weeding",
+            estimated_total=Decimal("80.00"),
+            status="pending",
+            notes="Quote note text",
+        )
+        self.upcoming_job = Quote.objects.create(
+            customer=self.customer,
+            property=self.property,
+            service_type="Spring Cleanup",
+            estimated_total=Decimal("150.00"),
+            status="converted",
+            scheduled_start=self.now + datetime.timedelta(days=2),
+            scheduled_end=self.now + datetime.timedelta(days=2, hours=1),
+            job_status="booked",
+            job_notes="Upcoming job note",
+        )
+        self.past_job = Quote.objects.create(
+            customer=self.customer,
+            property=self.property,
+            service_type="Fall Cleanup",
+            estimated_total=Decimal("120.00"),
+            status="converted",
+            scheduled_start=self.now - datetime.timedelta(days=3),
+            scheduled_end=self.now - datetime.timedelta(days=3) + datetime.timedelta(hours=1),
+            job_status="done",
+            job_notes="Past job note",
+        )
+        self.overdue_invoice = Invoice.objects.create(
+            customer=self.customer,
+            due_date=self.today - datetime.timedelta(days=5),
+            subtotal=Decimal("100.00"),
+            status="unpaid",
+        )
+        self.future_invoice = Invoice.objects.create(
+            customer=self.customer,
+            due_date=self.today + datetime.timedelta(days=5),
+            subtotal=Decimal("50.00"),
+            status="unpaid",
+        )
+        self.paid_invoice = Invoice.objects.create(
+            customer=self.customer,
+            due_date=self.today - datetime.timedelta(days=2),
+            subtotal=Decimal("200.00"),
+            status="paid",
+            payment_method="etransfer",
+            paid_into_account="Business chequing",
+            payment_reference="ET-999",
+        )
+        self.cancelled_invoice = Invoice.objects.create(
+            customer=self.customer,
+            due_date=self.today - datetime.timedelta(days=1),
+            subtotal=Decimal("500.00"),
+            status="cancelled",
+        )
+
+    def overview_url(self, customer=None):
+        customer = customer or self.customer
+        return reverse("admin:business_manager_customer_overview", args=[customer.pk])
+
+    def test_overview_shows_customer_details_and_sections(self):
+        response = self.client.get(self.overview_url())
+
+        self.assertEqual(response.status_code, 200)
+        for text in (
+            "Overview Client",
+            "overview@example.com",
+            "519-555-0111",
+            "1 Billing Rd, Chatham",
+            "Gate code 1234.",
+            "Main home",
+            "12 Oak St, Chatham",
+            "5000 sq ft",
+            "Quote note text",
+            "Upcoming job note",
+            "Past job note",
+            self.overdue_invoice.invoice_number,
+            self.paid_invoice.invoice_number,
+            "e-Transfer",
+            "Business chequing",
+            "Overdue",
+        ):
+            self.assertContains(response, text)
+
+        self.assertEqual(response.context["amount_owed"], Decimal("150.00"))
+        self.assertEqual(response.context["overdue_amount"], Decimal("100.00"))
+        self.assertEqual(response.context["open_quotes_count"], 1)
+
+    def test_all_quotes_are_listed_and_booked_quotes_also_appear_as_jobs(self):
+        response = self.client.get(self.overview_url())
+
+        self.assertEqual(
+            {quote.pk for quote in response.context["quotes"]},
+            {self.pending_quote.pk, self.upcoming_job.pk, self.past_job.pk},
+        )
+        self.assertEqual(
+            [job.pk for job in response.context["jobs"]],
+            [self.upcoming_job.pk, self.past_job.pk],
+        )
+        self.assertContains(response, "Spring Cleanup")
+        self.assertContains(response, "Weeding")
+        self.assertContains(response, "Fall Cleanup")
+
+    def test_paid_and_cancelled_invoices_do_not_count_in_amount_owed(self):
+        response = self.client.get(self.overview_url())
+
+        self.assertEqual(response.context["amount_owed"], Decimal("150.00"))
+        self.assertEqual(response.context["overdue_amount"], Decimal("100.00"))
+        self.assertContains(response, "$150.00")
+        self.assertContains(response, "$100.00")
+        self.assertContains(response, self.cancelled_invoice.invoice_number)
+
+    def test_empty_sections_show_short_messages(self):
+        customer = Customer.objects.create(name="New Client", email="new@example.com")
+
+        response = self.client.get(self.overview_url(customer))
+
+        self.assertEqual(response.status_code, 200)
+        for text in (
+            "No properties yet.",
+            "No quotes yet.",
+            "No jobs yet.",
+            "No invoices yet.",
+        ):
+            self.assertContains(response, text)
+        self.assertEqual(response.context["amount_owed"], Decimal("0.00"))
+        self.assertEqual(response.context["overdue_amount"], Decimal("0.00"))
+
+    def test_staff_with_change_permission_can_save_notes_on_overview(self):
+        response = self.client.post(
+            self.overview_url(),
+            {"notes": "New note\nSecond line"},
+        )
+
+        self.assertRedirects(response, self.overview_url())
+        self.customer.refresh_from_db()
+        self.assertEqual(self.customer.notes, "New note\nSecond line")
+
+    def test_guest_can_view_but_cannot_save_notes(self):
+        user_model = get_user_model()
+        guest = user_model.objects.create_user(
+            username="guest",
+            password="test-password",
+            is_staff=True,
+        )
+        guest.groups.add(Group.objects.get(name="Guest"))
+        self.client.force_login(guest)
+
+        response = self.client.get(self.overview_url())
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Gate code 1234.")
+        self.assertNotContains(response, "Save notes")
+        self.assertNotContains(response, "Edit customer")
+
+        response = self.client.post(self.overview_url(), {"notes": "Changed"})
+        self.assertEqual(response.status_code, 403)
+        self.customer.refresh_from_db()
+        self.assertEqual(self.customer.notes, "Gate code 1234.")
+
+    def test_overview_requires_login_and_view_permission(self):
+        self.client.logout()
+        response = self.client.get(self.overview_url())
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/admin/login/", response.url)
+
+        user_model = get_user_model()
+        staff = user_model.objects.create_user(
+            username="staff",
+            password="test-password",
+            is_staff=True,
+        )
+        self.client.force_login(staff)
+        response = self.client.get(self.overview_url())
+        self.assertEqual(response.status_code, 403)
+
+    def test_customer_list_and_edit_page_link_to_overview(self):
+        response = self.client.get(reverse("admin:business_manager_customer_changelist"))
+        self.assertContains(response, self.overview_url())
+
+        response = self.client.get(
+            reverse("admin:business_manager_customer_change", args=[self.customer.pk])
+        )
+        self.assertContains(response, self.overview_url())
+        self.assertContains(response, "Open overview")
+        self.assertContains(response, 'name="notes"')

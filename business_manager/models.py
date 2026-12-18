@@ -91,6 +91,11 @@ class Customer(models.Model):
         verbose_name='Billing address',
         help_text='Where the bill goes.',
     )
+    notes = models.TextField(
+        blank=True,
+        default='',
+        help_text='General notes about this customer. Shown on the overview page.',
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):
