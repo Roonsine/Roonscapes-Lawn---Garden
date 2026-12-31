@@ -20,6 +20,7 @@ from django.views.decorators.http import require_GET
 from business_manager.models import Customer, Property, Quote, BusinessProfile
 
 from .models import GalleryPhoto, WebsiteContent
+from .seo import site_url
 
 logger = logging.getLogger(__name__)
 
@@ -91,14 +92,6 @@ def address_problem(address):
     return ''
 
 
-DEFAULT_SITE_URL = 'https://roonscapeslawngarden.com'
-
-
-def site_url():
-    """Return the main public address of the website without a trailing slash."""
-    return (getattr(settings, 'SITE_URL', '') or DEFAULT_SITE_URL).rstrip('/')
-
-
 def seo_context(content, profile):
     """Build the page title, description and search engine data for the public page."""
     base_url = site_url()
@@ -114,18 +107,22 @@ def seo_context(content, profile):
 
     structured = {
         '@context': 'https://schema.org',
-        '@type': 'LandscapingBusiness',
+        '@type': 'HomeAndConstructionBusiness',
         'name': business_name,
         'url': canonical_url,
         'description': meta_description,
+        'address': {
+            '@type': 'PostalAddress',
+            'addressLocality': 'Chatham-Kent',
+            'addressRegion': 'ON',
+            'addressCountry': 'CA',
+        },
+        'areaServed': {'@type': 'City', 'name': 'Chatham-Kent'},
     }
     if profile.phone:
         structured['telephone'] = profile.phone
     if profile.email:
         structured['email'] = profile.email
-    area = (content.service_area_text or '').strip()
-    if area:
-        structured['areaServed'] = area
     if og_image_url:
         structured['image'] = og_image_url
     service_names = [

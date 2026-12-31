@@ -199,6 +199,40 @@ class WebsiteAdminTests(TestCase):
         self.assertContains(self.client.get('/'), 'New Title From Admin')
 
 
+    def test_owner_can_edit_search_title_and_description_from_admin(self):
+        content = WebsiteContent.load()
+        response = self.client.post(
+            f'/admin/public_site/websitecontent/{content.pk}/change/',
+            {
+                'hero_title': content.hero_title,
+                'hero_subtitle': content.hero_subtitle,
+                'hero_button_text': content.hero_button_text,
+                'service_area_text': content.service_area_text,
+                'about_title': content.about_title,
+                'about_text': content.about_text,
+                'services_title': content.services_title,
+                'service_1_title': content.service_1_title,
+                'service_1_text': content.service_1_text,
+                'service_2_title': content.service_2_title,
+                'service_2_text': content.service_2_text,
+                'service_3_title': content.service_3_title,
+                'service_3_text': content.service_3_text,
+                'gallery_title': content.gallery_title,
+                'quote_title': content.quote_title,
+                'quote_text': content.quote_text,
+                'estimate_note': content.estimate_note,
+                'meta_title': 'Edited Search Title',
+                'meta_description': 'Edited search description.',
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        content.refresh_from_db()
+        self.assertEqual(content.meta_title, 'Edited Search Title')
+        self.assertEqual(content.meta_description, 'Edited search description.')
+        self.assertContains(self.client.get('/'), '<title>Edited Search Title</title>')
+
+
 class QuoteRequestEmailTests(TestCase):
     def setUp(self):
         profile = BusinessProfile.load()
@@ -474,7 +508,8 @@ class SearchEngineTests(TestCase):
         self.assertContains(response, '<meta property="og:title" content="Custom Search Title">')
         self.assertContains(response, '<meta property="og:url" content="https://roonscapeslawngarden.com/">')
         self.assertContains(response, '<script type="application/ld+json">')
-        self.assertContains(response, '"@type": "LandscapingBusiness"')
+        self.assertContains(response, '"@type": "HomeAndConstructionBusiness"')
+        self.assertContains(response, '"areaServed": {"@type": "City", "name": "Chatham-Kent"}')
         self.assertContains(response, '"telephone": "519-555-0100"')
         self.assertContains(response, '"description": "Custom search description for the lawn service."')
 
@@ -514,4 +549,10 @@ class SearchEngineTests(TestCase):
         response = self.client.get('/sitemap.xml')
 
         self.assertEqual(response.status_code, 200)
+        self.assertContains(response, '<loc>https://roonscapeslawngarden.com/</loc>')
+
+    def test_site_address_without_scheme_still_builds_links(self):
+        with self.settings(SITE_URL='roonscapeslawngarden.com/'):
+            response = self.client.get('/sitemap.xml')
+
         self.assertContains(response, '<loc>https://roonscapeslawngarden.com/</loc>')
