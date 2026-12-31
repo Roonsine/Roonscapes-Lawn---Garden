@@ -1,16 +1,28 @@
 {% load static %}
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en-CA">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{{ profile.business_name }}</title>
-    <link rel="stylesheet" href="{% static 'public_site/styles.css' %}?v=2">
+    <title>{{ page_title }}</title>
+    <meta name="description" content="{{ meta_description }}">
+    <link rel="canonical" href="{{ canonical_url }}">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="{{ profile.business_name }}">
+    <meta property="og:title" content="{{ page_title }}">
+    <meta property="og:description" content="{{ meta_description }}">
+    <meta property="og:url" content="{{ canonical_url }}">
+    <meta property="og:locale" content="en_CA">
+    {% if og_image_url %}<meta property="og:image" content="{{ og_image_url }}">{% endif %}
+    <meta name="twitter:card" content="{% if og_image_url %}summary_large_image{% else %}summary{% endif %}">
+    <meta name="theme-color" content="#2e6f40">
+    <link rel="stylesheet" href="{% static 'public_site/styles.css' %}?v=3">
+    <script type="application/ld+json">{{ structured_data|safe }}</script>
 </head>
 <body>
     <header>
         <div class="container">
-            <h1 class="logo">{{ profile.business_name }}</h1>
+            <p class="logo">{{ profile.business_name }}</p>
             <nav>
                 <ul>
                     <li><a href="#home">Home</a></li>
@@ -25,7 +37,7 @@
 
     <section id="home" class="hero"{% if content.hero_image %} style="background-image: linear-gradient(rgba(46, 111, 64, 0.45), rgba(43, 58, 43, 0.72)), url('{{ content.hero_image.url }}');"{% endif %}>
         <div class="hero-content">
-            <h2>{{ content.hero_title }}</h2>
+            <h1>{{ content.hero_title }}</h1>
             <p>{{ content.hero_subtitle }}</p>
             <a href="#contact" class="btn">{{ content.hero_button_text }}</a>
             {% if content.service_area_text %}

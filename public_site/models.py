@@ -130,6 +130,21 @@ class WebsiteContent(models.Model):
         help_text='Shown under the estimated price on the quote form. Leave empty to hide it.',
     )
 
+    meta_title = models.CharField(
+        max_length=150,
+        blank=True,
+        default='',
+        verbose_name='Search title',
+        help_text='Title shown in search results and browser tabs. About 50 to 60 characters works well. Leave empty to use the business name and hero title.',
+    )
+    meta_description = models.CharField(
+        max_length=300,
+        blank=True,
+        default='',
+        verbose_name='Search description',
+        help_text='Short text shown under the title in search results and link previews. About 150 to 160 characters works well. Leave empty to use the hero paragraph and service area.',
+    )
+
     class Meta:
         verbose_name = 'website content'
         verbose_name_plural = 'Website content'

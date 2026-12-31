@@ -29,6 +29,10 @@ class WebsiteContentAdmin(ModelAdmin):
         ('Gallery and quote form headings', {
             'fields': ('gallery_title', 'quote_title', 'quote_text', 'estimate_note'),
         }),
+        ('Search and sharing', {
+            'fields': ('meta_title', 'meta_description'),
+            'description': 'Used by search engines and link previews. Leave a field empty to use the website text.',
+        }),
     ]
     readonly_fields = ('hero_preview',)
 

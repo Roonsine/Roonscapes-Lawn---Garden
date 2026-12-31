@@ -454,3 +454,64 @@ class AddressSuggestTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {'suggestions': []})
+
+
+class SearchEngineTests(TestCase):
+    def test_home_page_has_search_and_sharing_tags(self):
+        content = WebsiteContent.load()
+        content.meta_title = 'Custom Search Title'
+        content.meta_description = 'Custom search description for the lawn service.'
+        content.save()
+        profile = BusinessProfile.load()
+        profile.phone = '519-555-0100'
+        profile.save()
+
+        response = self.client.get('/')
+
+        self.assertContains(response, '<title>Custom Search Title</title>')
+        self.assertContains(response, '<meta name="description" content="Custom search description for the lawn service.">')
+        self.assertContains(response, '<link rel="canonical" href="https://roonscapeslawngarden.com/">')
+        self.assertContains(response, '<meta property="og:title" content="Custom Search Title">')
+        self.assertContains(response, '<meta property="og:url" content="https://roonscapeslawngarden.com/">')
+        self.assertContains(response, '<script type="application/ld+json">')
+        self.assertContains(response, '"@type": "LandscapingBusiness"')
+        self.assertContains(response, '"telephone": "519-555-0100"')
+        self.assertContains(response, '"description": "Custom search description for the lawn service."')
+
+    def test_page_title_and_description_fall_back_to_website_text(self):
+        content = WebsiteContent.load()
+        content.meta_title = ''
+        content.meta_description = ''
+        content.save()
+
+        response = self.client.get('/')
+
+        self.assertContains(
+            response,
+            '<title>Roonscapes Lawn &amp; Garden | Professional Lawn Care &amp; Landscaping</title>',
+        )
+        self.assertContains(
+            response,
+            '<meta name="description" content="From precision mowing to beautiful garden transformations',
+        )
+
+    def test_hero_title_is_the_main_page_heading(self):
+        response = self.client.get('/')
+
+        self.assertEqual(response.content.decode().count('<h1'), 1)
+        self.assertContains(response, '<h1>Professional Lawn Care &amp; Landscaping</h1>')
+
+    def test_robots_txt_allows_search_engines_and_points_to_sitemap(self):
+        response = self.client.get('/robots.txt')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response['Content-Type'].startswith('text/plain'))
+        self.assertContains(response, 'User-agent: *')
+        self.assertContains(response, 'Disallow: /admin/')
+        self.assertContains(response, 'Sitemap: https://roonscapeslawngarden.com/sitemap.xml')
+
+    def test_sitemap_lists_the_home_page(self):
+        response = self.client.get('/sitemap.xml')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, '<loc>https://roonscapeslawngarden.com/</loc>')

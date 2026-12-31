@@ -75,7 +75,7 @@ nav ul li a:hover {
     padding: 0 1rem;
 }
 
-.hero-content h2 {
+.hero-content h1 {
     font-size: 2.5rem;
     margin-bottom: 1rem;
 }
@@ -601,7 +601,7 @@ footer {
     nav ul li {
         margin: 0 1rem;
     }
-    .hero-content h2 {
+    .hero-content h1 {
         font-size: 2rem;
     }
 

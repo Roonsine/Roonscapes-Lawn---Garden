@@ -38,6 +38,8 @@ DEBUG = env('DEBUG')
 
 ALLOWED_HOSTS = env.list('ALLOWED_HOSTS', default=['192.168.50.189', 'localhost', '127.0.0.1', '100.98.69.78'])
 CSRF_TRUSTED_ORIGINS = env.list('CSRF_TRUSTED_ORIGINS', default=[])
+# The main public address of the website, used for search engines and link previews.
+SITE_URL = env.str('SITE_URL', default='https://roonscapeslawngarden.com').rstrip('/')
 
 
 # Application definition
@@ -54,6 +56,7 @@ INSTALLED_APPS = [
     'django.contrib.sessions',
     'django.contrib.messages',
     'django.contrib.staticfiles',
+    'django.contrib.sitemaps',
 
     # Custom apps
     'public_site',

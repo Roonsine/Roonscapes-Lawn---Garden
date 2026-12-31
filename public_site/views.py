@@ -11,7 +11,7 @@ from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.core.mail import send_mail
 from django.core.validators import validate_email
-from django.http import JsonResponse
+from django.http import HttpResponse, JsonResponse
 from django.shortcuts import render, redirect
 from django.urls import reverse
 from django.utils import timezone
@@ -91,16 +91,81 @@ def address_problem(address):
     return ''
 
 
+DEFAULT_SITE_URL = 'https://roonscapeslawngarden.com'
+
+
+def site_url():
+    """Return the main public address of the website without a trailing slash."""
+    return (getattr(settings, 'SITE_URL', '') or DEFAULT_SITE_URL).rstrip('/')
+
+
+def seo_context(content, profile):
+    """Build the page title, description and search engine data for the public page."""
+    base_url = site_url()
+    canonical_url = f'{base_url}/'
+    business_name = profile.business_name or 'Roonscapes Lawn & Garden'
+    page_title = (content.meta_title or '').strip() or f'{business_name} | {content.hero_title}'
+    meta_description = (content.meta_description or '').strip() or (
+        f'{content.hero_subtitle} {content.service_area_text}'
+    ).strip()
+    og_image_url = ''
+    if content.hero_image:
+        og_image_url = urllib.parse.urljoin(canonical_url, content.hero_image.url)
+
+    structured = {
+        '@context': 'https://schema.org',
+        '@type': 'LandscapingBusiness',
+        'name': business_name,
+        'url': canonical_url,
+        'description': meta_description,
+    }
+    if profile.phone:
+        structured['telephone'] = profile.phone
+    if profile.email:
+        structured['email'] = profile.email
+    area = (content.service_area_text or '').strip()
+    if area:
+        structured['areaServed'] = area
+    if og_image_url:
+        structured['image'] = og_image_url
+    service_names = [
+        name.strip()
+        for name in (content.service_1_title, content.service_2_title, content.service_3_title)
+        if name and name.strip()
+    ]
+    if service_names:
+        structured['hasOfferCatalog'] = {
+            '@type': 'OfferCatalog',
+            'name': (content.services_title or '').strip() or 'Services',
+            'itemListElement': [
+                {'@type': 'Offer', 'itemOffered': {'@type': 'Service', 'name': name}}
+                for name in service_names
+            ],
+        }
+    structured_data = json.dumps(structured, ensure_ascii=False).replace('<', '\\u003c').replace('>', '\\u003e').replace('&', '\\u0026')
+
+    return {
+        'page_title': page_title,
+        'meta_description': meta_description,
+        'canonical_url': canonical_url,
+        'og_image_url': og_image_url,
+        'structured_data': structured_data,
+    }
+
+
 def page_context(form=None, errors=None):
     """Return the editable website content for the customer page."""
+    content = WebsiteContent.load()
+    profile = BusinessProfile.load()
     context = {
-        'content': WebsiteContent.load(),
+        'content': content,
         'photos': GalleryPhoto.objects.filter(is_published=True),
-        'profile': BusinessProfile.load(),
+        'profile': profile,
         'today': timezone.localdate().isoformat(),
         'errors': errors or {},
         'address_suggestions': bool((settings.GEOAPIFY_API_KEY or '').strip()),
     }
+    context.update(seo_context(content, profile))
     if form is not None:
         context['form'] = form
     return context
@@ -398,3 +463,16 @@ def home_page(request):
         )
         return redirect('home')
     return render(request, 'public_site/index.html', page_context())
+
+
+@require_GET
+def robots_txt(request):
+    """Tell search engines what they may read and where the sitemap is."""
+    lines = [
+        'User-agent: *',
+        'Allow: /',
+        'Disallow: /admin/',
+        '',
+        f'Sitemap: {site_url()}/sitemap.xml',
+    ]
+    return HttpResponse('\n'.join(lines) + '\n', content_type='text/plain; charset=utf-8')
