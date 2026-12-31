@@ -153,6 +153,10 @@ nav ul li a:hover {
     color: #2b3a2b;
 }
 
+.service-card p {
+    white-space: pre-line;
+}
+
 .gallery-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
